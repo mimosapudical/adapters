@@ -59,7 +59,7 @@ class ChatAPI:
             headers["Authorization"] = "Bearer " + self.key
         request = Request(self.base_url + "/chat/completions",
                           data=json.dumps(payload).encode(), headers=headers)
-        with build_opener(*handlers).open(request, timeout=150 if self.key is None else 90) as response:
+        with build_opener(*handlers).open(request, timeout=240 if self.key is None else 90) as response:
             body = json.load(response)
         text = body["choices"][0]["message"]["content"]
         if not isinstance(text, str):
