@@ -108,6 +108,13 @@ cover distinct calculators and decimal/integer/date outputs. Frozen IDs and a
 verified image digest are in `validation/parity-plan.proposed-r15.json`.
 The model, endpoint and team approval fields are deliberately blank.
 
+The pinned test split contains 20 cases for each of 55 calculator IDs. The
+110-case subset takes two per calculator by sorting its row IDs by SHA-256 of
+`medcalc-parity-v1:` plus the row ID, then selecting the first two. This freezes
+the sample without using answers or model results. Both runners use the same
+frozen IDs. The SHA-256 ordering is a reproducible selection rule with a fixed
+salt; it is not a draw with a published, independently sampled random seed.
+
 To prepare a full-test plan, run `uv run python -m medcalc_bench_verified.parity
 prepare --full-test --output full-test-plan.json` on one line. This freezes all
 1,100 original test IDs and keeps the same five pilot IDs. Fill in the confirmed
@@ -169,6 +176,16 @@ test cases. Oracle returned reward 1 on 1,100/1,100 and Nop returned reward 0 on
 stopped before grading because its Docker daemon was unavailable. The final
 aggregation replaced that shard with its infrastructure recovery and checked
 distinct IDs and matching task checksums across controls.
+
+Repeatability check: feeding the same pinned 1,100 reference answers into the
+upstream grading function and the restricted scorer produced 1,100/1,100 on
+both for each of five repeats, with no case-level changes. This check runs the
+grade functions directly and makes no model calls. For the malformed text
+`invalid`, the upstream grading function raises `NameError` for 1,040 numeric
+cases and the score wrapper returns zero for the other 60 cases. Both paired
+runners use the restricted scorer, which returns zero for that malformed text
+on all 1,100 cases. An endpoint or infrastructure failure is recorded as a
+failed run, rather than a graded answer.
 
 - [Final reference evidence and raw trial artifacts](https://github.com/mimosapudical/adapters/actions/runs/44444712671)
 - [Native transport and Docker smoke](https://github.com/mimosapudical/adapters/actions/runs/45017558842)
