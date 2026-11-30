@@ -68,6 +68,33 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_plan({'task_ids': ids})
 
+    def test_prepare_full_plan_keeps_pilot_and_validates_all_pinned_cases(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from medcalc_bench_verified.parity import main, validate_plan_rows
+
+        with TemporaryDirectory() as directory:
+            sample_path = Path(directory) / 'sample.json'
+            full_path = Path(directory) / 'full.json'
+            for path, flags in ((sample_path, []), (full_path, ['--full-test'])):
+                with patch('sys.argv', ['parity', 'prepare', '--output', str(path), *flags]):
+                    main()
+            sample = json.loads(sample_path.read_text())
+            full = json.loads(full_path.read_text())
+
+        self.assertEqual(full['pilot_ids'], sample['pilot_ids'])
+        self.assertEqual(len(sample['task_ids']), 110)
+        self.assertEqual(len(full['task_ids']), 1100)
+        self.assertEqual(set(full['task_ids']), {row['Row Number'] for row in self.rows})
+        self.assertEqual(full['api_calls_upper_bound'], 132200)
+        full.update(approved_by='test fixture', approval_reference='test fixture', model='fixture',
+                    base_url='https://example.com/v1', image='python@sha256:' + 'a' * 64)
+        validate_plan(full)
+        validate_plan_rows(full, self.rows)
+        full['task_ids'][-1] = 'unknown'
+        with self.assertRaisesRegex(ValueError, 'unknown upstream rows'):
+            validate_plan_rows(full, self.rows)
+
     def test_reject_modified_prompt(self):
         instruction = upstream_prompt(self.controller_source, self.rows[0]) + SUFFIX
         with self.assertRaises(ValueError):
@@ -123,7 +150,7 @@ class StagedParityTests(unittest.TestCase):
         plan = {"pilot_ids": ["1"], "task_ids": ["1", "2"], "model": "fixture"}
         module = "medcalc_bench_verified.run_paired"
         with TemporaryDirectory() as directory, patch(
-            f"{module}.read_rows", return_value=([], {}),
+            f"{module}.read_rows", return_value=([{"Row Number": "1"}, {"Row Number": "2"}], {}),
         ), patch(f"{module}.run_stage", side_effect=fake_stage) as run_stage:
             output = Path(directory) / "experiment"
             cache_dir = Path(directory)
@@ -139,6 +166,7 @@ class StagedParityTests(unittest.TestCase):
             report = json.loads((output / "comparison.json").read_text())
             self.assertEqual(report["original"]["runs"], [1, 1, 1])
             self.assertEqual(report["harbor"]["runs"], [1, 1, 1])
+            self.assertEqual(report["cases_per_run"], 2)
             self.assertTrue(report["ranges_overlap"])
 
             incomplete = output / "run-2/harbor-summary.json"

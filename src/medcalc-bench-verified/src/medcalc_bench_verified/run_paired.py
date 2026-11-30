@@ -9,7 +9,7 @@ import statistics
 import subprocess
 import sys
 from .adapter import MedCalcBenchVerifiedAdapter
-from .parity import read_rows, run_original, validate_plan
+from .parity import read_rows, run_original, validate_plan, validate_plan_rows
 
 
 def collect_harbor(directory, expected_ids):
@@ -76,6 +76,8 @@ def run_stage(stage, index, ids, plan, rows, sources, cache_dir):
 
 
 def run_experiment(output, plan, cache_dir, through, resume):
+    rows, sources = read_rows(cache_dir)
+    validate_plan_rows(plan, rows)
     package = Path(__file__).parent
     code_files = sorted(
         path for path in package.rglob("*") if path.is_file() and "__pycache__" not in path.parts
@@ -95,7 +97,6 @@ def run_experiment(output, plan, cache_dir, through, resume):
         output.mkdir(parents=True, exist_ok=False)
         receipt.write_text(json.dumps(manifest, indent=2))
 
-    rows, sources = read_rows(cache_dir)
     original_scores, harbor_scores = [], []
     for index in range(through + 1):
         label = "pilot" if index == 0 else f"run-{index}"
@@ -121,7 +122,9 @@ def run_experiment(output, plan, cache_dir, through, resume):
             harbor_scores.append(harbor["score"])
     result = output / "comparison.json"
     if through == 3 and not result.exists():
-        result.write_text(json.dumps(comparison(original_scores, harbor_scores), indent=2))
+        report = comparison(original_scores, harbor_scores)
+        report["cases_per_run"] = len(plan["task_ids"])
+        result.write_text(json.dumps(report, indent=2))
 
 
 def main():

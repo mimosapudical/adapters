@@ -108,6 +108,15 @@ cover distinct calculators and decimal/integer/date outputs. Frozen IDs and a
 verified image digest are in `validation/parity-plan.proposed-r15.json`.
 The model, endpoint and team approval fields are deliberately blank.
 
+To prepare a full-test plan, run `uv run python -m medcalc_bench_verified.parity
+prepare --full-test --output full-test-plan.json` on one line. This freezes all
+1,100 original test IDs and keeps the same five pilot IDs. Fill in the confirmed
+plan fields, then use the same paired commands below with this plan. A full test
+round runs 1,100 cases on each side. Use `--through-run 1` for the first full
+round, and see `run-1/original/result.json` and `run-1/harbor-summary.json` for
+its scores. The full-test run requires a persistent host and a model endpoint
+accessible to both runners.
+
 The original-side runner feeds the pinned controller directly from test rows. The
 Harbor side reconstructs the same request from generated tasks and passes the
 answer through artifact collection and a separate verifier. Both paths use the

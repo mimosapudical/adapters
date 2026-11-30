@@ -1,4 +1,4 @@
-"""Freeze balanced task IDs and independently run the original controller in Docker.
+"""Freeze sampled or full task IDs and run the original controller in Docker.
 
 This module has no API side effects without the explicit run-original command.
 An approved plan is required; blank approvals/model configuration fail closed.
@@ -14,6 +14,10 @@ from urllib.parse import urlsplit
 from .source import load_source, REVISION
 from .grading import load_scorer, score_answer
 from .native_runtime import ChatAPI, run_controller, validate_image
+
+
+SAMPLE_SIZE = 110
+FULL_TEST_SIZE = 1100
 
 
 def read_rows(cache):
@@ -48,19 +52,27 @@ def validate_plan(plan):
     if len(pilot) != 5 or len(set(pilot)) != 5 or not set(pilot) <= set(plan.get("task_ids", [])):
         raise ValueError("Expected five distinct pilot IDs inside the full parity set")
     ids = plan.get("task_ids", [])
-    if len(ids) != 110 or len(set(ids)) != 110:
-        raise ValueError("Expected 110 unique frozen parity cases")
+    if len(ids) not in (SAMPLE_SIZE, FULL_TEST_SIZE) or len(set(ids)) != len(ids):
+        raise ValueError("Expected 110 or 1,100 unique frozen test cases")
+
+
+def validate_plan_rows(plan, rows):
+    known_ids = {row["Row Number"] for row in rows}
+    ids = set(plan["task_ids"])
+    if ids - known_ids:
+        raise ValueError("Plan references unknown upstream rows")
+    if len(ids) == FULL_TEST_SIZE and ids != known_ids:
+        raise ValueError("Full test plan must contain every pinned upstream row")
 
 
 def run_original(plan, rows, sources, output, run_index, pilot=False):
     validate_plan(plan)
+    validate_plan_rows(plan, rows)
     if not os.environ.get("OPENAI_API_KEY"):
         raise ValueError("OPENAI_API_KEY is required")
     output.mkdir(parents=True, exist_ok=False)
     ids = plan["pilot_ids"] if pilot else plan["task_ids"]
     lookup = {r["Row Number"]: r for r in rows}
-    if set(ids)-lookup.keys():
-        raise ValueError("Plan references unknown upstream rows")
     source = sources["evaluation/generate_code_prompt.py"].read_text()
     scorer = load_scorer(sources["evaluation/evaluate.py"].read_text())
     records = []
@@ -88,7 +100,10 @@ def main():
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--run-index", type=int, choices=[1,2,3], default=1)
     parser.add_argument("--pilot", action="store_true")
+    parser.add_argument("--full-test", action="store_true", help="Freeze all 1,100 cases in prepare mode")
     args = parser.parse_args()
+    if args.full_test and args.command != "prepare":
+        parser.error("--full-test is only available with prepare")
     rows, sources = read_rows(args.cache_dir)
     if args.command == "prepare":
         ids = select_ids(rows)
@@ -102,10 +117,15 @@ def main():
                 break
             if lookup[i]["Calculator ID"] not in {lookup[j]["Calculator ID"] for j in pilot}:
                 pilot.append(i)
+        if args.full_test:
+            ids = sorted(lookup, key=int)
+            if len(rows) != FULL_TEST_SIZE or len(ids) != FULL_TEST_SIZE:
+                raise ValueError("Expected 1,100 distinct pinned test rows")
         plan = {"source_revision":REVISION,"model":"", "base_url":"", "image":"",
                 "approved_by":"", "approval_reference":"", "runs_per_side":3,
                 "agent":"medcalc-native@"+REVISION+"+bridge-0.2", "task_ids":ids, "pilot_ids":pilot,
-                "status":"proposal; no model calls executed", "api_calls_upper_bound":(3*2*110+2*5)*20}
+                "status":"proposal; no model calls executed",
+                "api_calls_upper_bound": (3 * 2 * len(ids) + 2 * len(pilot)) * 20}
         with args.output.open("x") as handle:
             json.dump(plan, handle, indent=2)
     else:
