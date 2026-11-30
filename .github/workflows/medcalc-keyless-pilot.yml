@@ -1,7 +1,7 @@
 name: MedCalc local model pilot
 on:
   push:
-    branches: [medcalc-keyless-qwen3-r25]
+    branches: [medcalc-keyless-qwen3-r26]
     paths:
       - '.github/workflows/medcalc-keyless-pilot.yml'
       - 'src/medcalc-bench-verified/scripts/keyless_pilot.py'
@@ -11,11 +11,11 @@ permissions:
 jobs:
   local-model:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        case-index: [2]
+        case-index: [0, 1, 2, 3, 4]
     env:
       MODEL: qwen3:4b-instruct-2507-q4_K_M
       EXPECTED_MODEL_DIGEST: 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
