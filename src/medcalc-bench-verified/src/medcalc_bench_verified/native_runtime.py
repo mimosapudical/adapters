@@ -53,7 +53,7 @@ class ChatAPI:
                 raise ValueError("Keyless requests are restricted to the local model server")
             if len(self.records) >= 8:
                 raise LocalPilotTurnLimit()
-            payload.update(max_tokens=192, temperature=0)
+            payload.update(max_tokens=512, temperature=0)
             handlers.append(ProxyHandler({}))
         else:
             headers["Authorization"] = "Bearer " + self.key
