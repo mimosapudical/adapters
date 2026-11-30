@@ -1,7 +1,7 @@
 name: MedCalc local model pilot
 on:
   push:
-    branches: [medcalc-keyless-qwen3-r26]
+    branches: [medcalc-keyless-qwen3-r36]
     paths:
       - '.github/workflows/medcalc-keyless-pilot.yml'
       - 'src/medcalc-bench-verified/scripts/keyless_pilot.py'
