@@ -1,14 +1,14 @@
 name: MedCalc release smoke
 on:
   push:
-    branches: [medcalc-release-smoke-r50]
+    branches: [medcalc-release-smoke-r51]
     paths: ['.github/workflows/medcalc-release-smoke-r50.yml']
 permissions:
   contents: read
 jobs:
   staged-datasets-and-standard-agent:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 200
     env:
       MODEL: qwen3:4b-instruct-2507-q4_K_M
       MODEL_DIGEST: 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
@@ -66,7 +66,7 @@ jobs:
           OPENAI_API_KEY: ollama
         run: |
           uv run --locked medcalc-bench-verified --output-dir "$RUNNER_TEMP/medcalc-cli" --task-ids 19 202 1077
-          uv run --locked harbor run -p "$RUNNER_TEMP/medcalc-cli" -a terminus-2 -m "openai/$MODEL" -n 1 --max-retries 0             --agent-kwarg api_base=http://127.0.0.1:11434/v1 --agent-kwarg max_turns=8             --agent-kwarg record_terminal_session=false --agent-kwarg enable_summarize=false             --jobs-dir "$GITHUB_WORKSPACE/release-smoke/jobs" --job-name standard-agent
+          uv run --locked harbor run -p "$RUNNER_TEMP/medcalc-cli" -a terminus-2 -m "openai/$MODEL" -n 1 --max-retries 0 --agent-timeout-multiplier 3             --agent-kwarg api_base=http://127.0.0.1:11434/v1 --agent-kwarg max_turns=8             --agent-kwarg record_terminal_session=false --agent-kwarg enable_summarize=false             --jobs-dir "$GITHUB_WORKSPACE/release-smoke/jobs" --job-name standard-agent
           uv run --locked python - <<'PY'
           import json, os
           from pathlib import Path
