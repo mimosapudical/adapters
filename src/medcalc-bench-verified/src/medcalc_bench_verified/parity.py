@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import random
 from pathlib import Path
 from urllib.parse import urlsplit
 from .source import load_source, REVISION
@@ -17,6 +18,8 @@ from .native_runtime import ChatAPI, run_controller, validate_image
 
 
 STARTER_SIZE = 50
+CALCULATOR_SAMPLE_SIZE = 55
+PILOT_IDS = ('8', '45', '998', '25', '68')
 SAMPLE_SIZE = 110
 FULL_TEST_SIZE = 1100
 
@@ -64,6 +67,16 @@ def select_starter_ids(rows, pilot_ids):
     return sorted(selected, key=int)
 
 
+def sample_calculator_ids(rows, seed):
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["Calculator ID"], []).append(row["Row Number"])
+    if len(groups) != CALCULATOR_SAMPLE_SIZE or any(len(ids) != 20 for ids in groups.values()):
+        raise ValueError("Expected 55 calculator groups of 20 cases each")
+    rng = random.Random(seed)
+    return [rng.choice(sorted(groups[calculator], key=int)) for calculator in sorted(groups, key=int)]
+
+
 def validate_plan(plan):
     for name in ["approved_by", "approval_reference", "model", "base_url", "image"]:
         if not isinstance(plan.get(name), str) or not plan[name].strip() or "<" in plan[name]:
@@ -75,18 +88,25 @@ def validate_plan(plan):
         raise ValueError("Use the agreed HTTPS API base without credentials, query or fragment")
     validate_image(plan["image"])
     pilot = plan.get("pilot_ids", [])
-    if len(pilot) != 5 or len(set(pilot)) != 5 or not set(pilot) <= set(plan.get("task_ids", [])):
-        raise ValueError("Expected five distinct pilot IDs inside the full parity set")
     ids = plan.get("task_ids", [])
-    if len(ids) not in (STARTER_SIZE, SAMPLE_SIZE, FULL_TEST_SIZE) or len(set(ids)) != len(ids):
-        raise ValueError("Expected 50, 110 or 1,100 unique frozen test cases")
+    if len(ids) not in (STARTER_SIZE, CALCULATOR_SAMPLE_SIZE, SAMPLE_SIZE, FULL_TEST_SIZE) or len(set(ids)) != len(ids):
+        raise ValueError("Expected 50, 55, 110 or 1,100 unique frozen test cases")
+    if len(pilot) != 5 or len(set(pilot)) != 5:
+        raise ValueError("Expected five distinct pilot IDs")
+    if len(ids) == CALCULATOR_SAMPLE_SIZE:
+        if type(plan.get("sampling_seed")) is not int:
+            raise ValueError("Expected an integer sampling seed for the 55-case sample")
+    elif not set(pilot) <= set(ids):
+        raise ValueError("Pilot IDs must be included in this sample")
 
 
 def validate_plan_rows(plan, rows):
     known_ids = {row["Row Number"] for row in rows}
     ids = set(plan["task_ids"])
-    if ids - known_ids:
+    if (ids | set(plan["pilot_ids"])) - known_ids:
         raise ValueError("Plan references unknown upstream rows")
+    if len(ids) == CALCULATOR_SAMPLE_SIZE and plan["task_ids"] != sample_calculator_ids(rows, plan["sampling_seed"]):
+        raise ValueError("The 55-case plan does not match its recorded random draw")
     if len(ids) == FULL_TEST_SIZE and ids != known_ids:
         raise ValueError("Full test plan must contain every pinned upstream row")
 
@@ -129,22 +149,29 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--full-test", action="store_true", help="Freeze all 1,100 cases in prepare mode")
     selection.add_argument("--starter-50", action="store_true", help="Freeze a 50-case starter sample")
+    selection.add_argument("--calculator-55", action="store_true", help="Draw one case per calculator")
+    parser.add_argument("--sampling-seed", type=int, help="Recorded seed for --calculator-55")
     args = parser.parse_args()
-    if (args.full_test or args.starter_50) and args.command != "prepare":
+    if (args.full_test or args.starter_50 or args.calculator_55) and args.command != "prepare":
         parser.error("Case selection flags are only available with prepare")
+    if args.calculator_55 != (args.sampling_seed is not None):
+        parser.error("--calculator-55 and --sampling-seed must be used together")
     rows, sources = read_rows(args.cache_dir)
     if args.command == "prepare":
-        ids = select_ids(rows)
-        lookup = {r["Row Number"]:r for r in rows}
-        # Five distinct calculator strata and mixed answer types where available.
-        pilot = []
-        for kind in ["decimal", "integer", "date"]:
-            pilot.append(next(i for i in ids if lookup[i]["Output Type"] == kind))
-        for i in ids:
-            if len(pilot) == 5:
-                break
-            if lookup[i]["Calculator ID"] not in {lookup[j]["Calculator ID"] for j in pilot}:
-                pilot.append(i)
+        lookup = {row["Row Number"]: row for row in rows}
+        if args.calculator_55:
+            ids = sample_calculator_ids(rows, args.sampling_seed)
+            pilot = list(PILOT_IDS)
+        else:
+            ids = select_ids(rows)
+            # Preserve the exploratory pilot selection for existing plans.
+            pilot = [next(i for i in ids if lookup[i]["Output Type"] == kind)
+                     for kind in ("decimal", "integer", "date")]
+            for i in ids:
+                if len(pilot) == 5:
+                    break
+                if lookup[i]["Calculator ID"] not in {lookup[j]["Calculator ID"] for j in pilot}:
+                    pilot.append(i)
         if args.full_test:
             ids = sorted(lookup, key=int)
             if len(rows) != FULL_TEST_SIZE or len(ids) != FULL_TEST_SIZE:
@@ -156,6 +183,8 @@ def main():
                 "agent":"medcalc-native@"+REVISION+"+bridge-0.2", "task_ids":ids, "pilot_ids":pilot,
                 "status":"proposal; no model calls executed",
                 "api_calls_upper_bound": (3 * 2 * len(ids) + 2 * len(pilot)) * 20}
+        if args.calculator_55:
+            plan["sampling_seed"] = args.sampling_seed
         with args.output.open("x") as handle:
             json.dump(plan, handle, indent=2)
     else:
