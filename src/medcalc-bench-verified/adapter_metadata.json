@@ -20,20 +20,20 @@
       {
         "split": "test",
         "adapted_benchmark_size": 1100,
-        "parity_benchmark_size": 0,
-        "parity_sampling_rate": 0,
+        "parity_benchmark_size": 55,
+        "parity_sampling_rate": 0.05,
         "registry_benchmark_size": 0,
         "added_agents": [
           "medcalc-native@801592132bfd833f049b517a4e013e00a5fc40fa+bridge-0.2"
         ],
         "parity_matching_agents": [
-          "None"
+          "medcalc-native@801592132bfd833f049b517a4e013e00a5fc40fa+bridge-0.2"
         ],
         "parity_unmatching_agents": [
           "None"
         ],
         "parity_costs": null,
-        "notes": "Reference validation complete: 1,100 oracle passes and 1,100 zero-reward controls. Live-model parity and registry publication pending."
+        "notes": "Reference validation complete: 1,100 oracle passes and 1,100 zero-reward controls. Three paired 55-case live runs meet range overlap. Registry publication, actual billing and final standard-agent smoke pending."
       }
     ]
   }
