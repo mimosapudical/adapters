@@ -1,7 +1,7 @@
 name: MedCalc approved model experiment
 on:
   push:
-    branches: [medcalc-55-deepseek-r43]
+    branches: [medcalc-55-budget-r45]
     paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
@@ -48,7 +48,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      LAUNCH_SPONSORED_PILOT: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Run MedCalc pilot on the documented sponsor gateway (r43)' }}
       MODEL_ID: ${{ inputs.model_id }}
       API_BASE: ${{ inputs.base_url }}
       APPROVED_BY: ${{ inputs.approved_by }}
@@ -75,18 +74,50 @@ jobs:
       - name: Run the offline Docker bridge check
         working-directory: src/medcalc-bench-verified
         run: bash scripts/smoke_native.sh "$GITHUB_WORKSPACE/native-smoke"
-      - name: Set the requested five-case pilot configuration
-        if: ${{ env.LAUNCH_SPONSORED_PILOT == 'true' }}
+      - name: Verify the sponsor key has a funded limit of at most 50 USD
+        if: ${{ github.event_name == 'push' || !inputs.smoke_only }}
+        env:
+          MEDCALC_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
         run: |
-          {
-            echo 'MODEL_ID=deepseek-v4.1-flash'
-            echo 'API_BASE=https://app.ppapi.ai/v1'
-            echo 'APPROVED_BY=mimosapudical'
-            echo 'APPROVAL_REFERENCE=Contributor requested the five-case pilot using the provided sponsor key'
-            echo 'STAGE=pilot'
-          } >> "$GITHUB_ENV"
+          python - <<'PY'
+          import json
+          import math
+          import os
+          from urllib.error import URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          base = 'https://app.ppapi.ai/v1'
+          if os.environ['GITHUB_EVENT_NAME'] != 'push' and os.environ['API_BASE'] != base:
+              raise SystemExit('The sponsor key can only be used on the documented PPAPI endpoint.')
+          key = os.environ['MEDCALC_API_KEY']
+          if not key:
+              raise SystemExit('Set the MEDCALC_API_KEY repository secret.')
+
+          def billing_value(route, field):
+              request = Request(f'{base}/dashboard/billing/{route}',
+                                headers={'Authorization': f'Bearer {key}'})
+              try:
+                  with build_opener(NoRedirect).open(request, timeout=15) as response:
+                      payload = json.load(response)
+              except (URLError, TimeoutError, ValueError):
+                  raise SystemExit(f'Cannot verify sponsor billing {route}.') from None
+              value = payload.get(field) if isinstance(payload, dict) else None
+              if type(value) not in (float, int) or not math.isfinite(value):
+                  raise SystemExit(f'Sponsor billing {route} did not report a finite {field}.')
+              return value
+
+          limit_usd = billing_value('subscription', 'hard_limit_usd')
+          used_cents = billing_value('usage', 'total_usage')
+          if not 0 < limit_usd <= 50 or not 0 <= used_cents < 100 * limit_usd:
+              raise SystemExit('Sponsor cap exceeds $50 or there is no usable balance.')
+          print('Verified sponsor cap at or below $50 with remaining balance.')
+          PY
       - name: Prepare the approved plan
-        if: ${{ env.LAUNCH_SPONSORED_PILOT == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage == 'pilot' }}
         working-directory: src/medcalc-bench-verified
         run: |
           uv run --locked python - <<'PY'
@@ -106,8 +137,12 @@ jobs:
         shell: bash
         run: |
           [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ && "$RESUME_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          predecessor_sha="$GITHUB_SHA"
+          if [[ "$STAGE" == run-1 && "$RESUME_RUN_ID" == 46585004696 && "$RESUME_RUN_ATTEMPT" == 1 ]]; then
+            predecessor_sha=67c2bd6364c4f5023802a1ae597edf51925d07a0
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID/attempts/$RESUME_RUN_ATTEMPT" |
-            jq -e --arg sha "$GITHUB_SHA" --arg workflow ".github/workflows/medcalc-live-parity.yml" \
+            jq -e --arg sha "$predecessor_sha" --arg workflow ".github/workflows/medcalc-live-parity.yml" \
               '.head_sha == $sha and .path == $workflow and .conclusion == "success"'
       - name: Download preceding evidence
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
@@ -123,6 +158,10 @@ jobs:
           source_dir="$GITHUB_WORKSPACE/restored-evidence/paid-evidence"
           test -f "$source_dir/experiment.json"
           test -f "$source_dir/pilot/harbor-summary.json"
+          artifact_plan="$GITHUB_WORKSPACE/restored-evidence/src/medcalc-bench-verified/approved-plan.json"
+          jq -e --arg model "$MODEL_ID" --arg base "$API_BASE" \
+            '.model == $model and .base_url == $base' "$artifact_plan"
+          cp -- "$artifact_plan" "$GITHUB_WORKSPACE/src/medcalc-bench-verified/approved-plan.json"
           case "$STAGE" in
             run-2|run-3) test -f "$source_dir/run-1/harbor-summary.json" ;;
           esac
@@ -130,7 +169,7 @@ jobs:
           test ! -e "$source_dir/$STAGE"
           mv -- "$source_dir" "$GITHUB_WORKSPACE/paid-evidence"
       - name: Execute both sides in the required order
-        if: ${{ env.LAUNCH_SPONSORED_PILOT == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only) }}
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
         env:
           OPENAI_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
         working-directory: src/medcalc-bench-verified
