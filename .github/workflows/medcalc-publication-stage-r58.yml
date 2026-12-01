@@ -1,4 +1,4 @@
-name: MedCalc publication preparation r58
+name: MedCalc final submission metadata r63
 on:
   workflow_dispatch:
   push:
@@ -6,110 +6,34 @@ on:
     paths: ['.github/workflows/medcalc-publication-stage-r58.yml']
 permissions:
   contents: read
-  actions: read
 jobs:
-  clean-candidate-metadata:
+  exact-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.sha }}
+          ref: 'cf42edb3e1e01749b2359482612c2d522f01fd69'
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Validate clean checkout before creating virtual environment
+      - name: Validate exact candidate with upstream validator
         run: |
-          mkdir audit-r58
-          python scripts/validate_adapter.py src/medcalc-bench-verified --output audit-r58/validation.md --json-output audit-r58/validation.json
-          git diff --check
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'cf42edb3e1e01749b2359482612c2d522f01fd69'
+          test "$(git merge-base HEAD 7b4df9deb2381ae32f26e6cebec06aaa2975dc56)" = '7b4df9deb2381ae32f26e6cebec06aaa2975dc56'
+          mkdir audit-r63
+          python scripts/validate_adapter.py src/medcalc-bench-verified --output audit-r63/validation.md --json-output audit-r63/validation.json
+          git diff --check 7b4df9deb2381ae32f26e6cebec06aaa2975dc56 HEAD
+          git diff --name-only 7b4df9deb2381ae32f26e6cebec06aaa2975dc56 HEAD | awk '$0 !~ /^src\/medcalc-bench-verified\// {exit 1}'
+          git diff --name-only d92ceeb5a22d73d8be9c8fa11cb41f8acbe92eef HEAD | sort > audit-r63/changed-after-validated.txt
+          printf '%s\n' src/medcalc-bench-verified/README.md src/medcalc-bench-verified/adapter_metadata.json src/medcalc-bench-verified/parity_experiment.json | sort | diff - audit-r63/changed-after-validated.txt
+          git rev-parse HEAD > audit-r63/candidate-sha.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: medcalc-metadata-r58-${{ github.run_id }}-${{ github.run_attempt }}
-          path: audit-r58/
-  registry-and-oracle:
-    needs: clean-candidate-metadata
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: src/medcalc-bench-verified
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v7
-      - name: Stage and compare the full and parity registry manifests
-        run: |
-          uv sync --locked
-          uv run --locked python -m unittest discover -s tests
-          mkdir "$GITHUB_WORKSPACE/registry-r58"
-          uv run --locked medcalc-bench-verified --output-dir "$RUNNER_TEMP/medcalc-full"
-          uv run --locked medcalc-bench-verified --split parity --output-dir "$RUNNER_TEMP/medcalc-parity"
-          for split in full parity; do
-            root="$RUNNER_TEMP/medcalc-$split"
-            uv run --locked harbor init medcalc-bench-verified/medcalc-bench-verified --dataset --output-dir "$root" --author 'MedCalc-Bench contributors' --description 'MedCalc-Bench Verified, adapted for Harbor by Jingzhi Chen.'
-            cp "$root/dataset.toml" "$GITHUB_WORKSPACE/registry-r58/$split.toml"
-          done
-          uv run --locked python - <<'PY'
-          import json, os
-          from pathlib import Path
-          from harbor.models.dataset.manifest import DatasetManifest
-          root = Path(os.environ["GITHUB_WORKSPACE"]) / "registry-r58"
-          manifests = {}
-          for split, count in [("full", 1100), ("parity", 55)]:
-              entries = DatasetManifest.from_toml_file(root / f"{split}.toml").tasks
-              manifests[split] = {task.name: task.digest for task in entries}
-              assert len(entries) == len(manifests[split]) == count
-          assert all(manifests["full"][name] == digest for name, digest in manifests["parity"].items())
-          (root / "manifest-check.json").write_text(json.dumps({"full": 1100, "parity": 55, "parity_digests_match_full": True}))
-          PY
-      - name: Verify staged task execution in Docker
-        run: |
-          if ! docker info >/dev/null 2>&1; then sudo systemctl start docker; fi
-          for split in full parity; do
-            jobs="$GITHUB_WORKSPACE/registry-r58/jobs"
-            uv run --locked harbor run -p "$RUNNER_TEMP/medcalc-$split" -a oracle -n 1 --max-retries 0 --include-task-name case-19 --jobs-dir "$jobs" --job-name "oracle-$split"
-            uv run --locked python scripts/assert_job.py "$jobs/oracle-$split" --expected-count 1 --reward 1
-          done
-      - name: Compare every manifest digest to the green r56 reference
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 46754470646 --repo "$GITHUB_REPOSITORY" --name medcalc-registry-r56-46754470646-1 --dir "$RUNNER_TEMP/r56-reference"
-          uv run --locked python - <<'PY'
-          import os, tomllib, json
-          from pathlib import Path
-          previous = Path(os.environ["RUNNER_TEMP"]) / "r56-reference"
-          current = Path(os.environ["GITHUB_WORKSPACE"]) / "registry-r58"
-          def entries(path):
-              rows = tomllib.loads(path.read_text())["tasks"]
-              assert len(rows) == len({row["name"] for row in rows})
-              return {row["name"]: row["digest"] for row in rows}
-          for split, size in [("full", 1100), ("parity", 55)]:
-              actual = entries(current / f"{split}.toml")
-              assert len(actual) == size and actual == entries(previous / f"{split}.toml")
-          (current / "r56-digest-equivalence.json").write_text(json.dumps({"reference_run": 46754470646, "full_equal": 1100, "parity_equal": 55}))
-          PY
-      - name: Package generated datasets for registry submission
-        run: |
-          mkdir "$GITHUB_WORKSPACE/publication-r58"
-          tar -C "$RUNNER_TEMP" -czf "$GITHUB_WORKSPACE/publication-r58/medcalc-full-r58.tar.gz" medcalc-full
-          tar -C "$RUNNER_TEMP" -czf "$GITHUB_WORKSPACE/publication-r58/medcalc-parity-r58.tar.gz" medcalc-parity
-          cd "$GITHUB_WORKSPACE/publication-r58"
-          sha256sum *.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: medcalc-dataset-submission-r58-${{ github.run_id }}-${{ github.run_attempt }}
-          path: publication-r58/
+          name: medcalc-final-metadata-r63-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit-r63/
           if-no-files-found: error
-          retention-days: 90
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: medcalc-registry-r58-${{ github.run_id }}-${{ github.run_attempt }}
-          path: registry-r58/
-          retention-days: 90
