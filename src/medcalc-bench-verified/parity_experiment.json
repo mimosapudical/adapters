@@ -9,9 +9,9 @@
     "number_of_runs": 3,
     "notes": "Frozen one-case-per-calculator cohort, seed 1331887535; source 801592132bfd833f049b517a4e013e00a5fc40fa; shared restricted grader and credential-free Docker execution. All six sides cover the same 55 row IDs. Range overlap true; not a formal equivalence test. Cumulative raw evidence: https://github.com/mimosapudical/adapters/actions/runs/46616363474. Original-side reproduction code is in the adapter fork, not a separate benchmark fork. Publication PR links and actual billing pending.",
     "original_parity_repo": "https://github.com/mimosapudical/adapters",
-    "adapter_pr": [],
-    "dataset_pr": [],
-    "parity_pr": [],
+    "adapter_pr": null,
+    "dataset_pr": null,
+    "parity_pr": null,
     "metrics": [
       {
         "benchmark_name": "MedCalc-Bench Verified",
