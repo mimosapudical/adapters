@@ -4,7 +4,7 @@
 
 Full public test split: 1,100 cases, 55 calculators, 20 cases each. No training
 or one-shot examples are adapted. Full Docker reference validation is complete.
-Three matched live-model parity runs are complete; registry publication and standard-agent smoke validation remain pending.
+Three matched live-model parity runs are complete; registry publication remains pending; the keyless standard-agent integration smoke passed with the pinned Qwen3 4B route.
 
 ## What is MedCalc-Bench Verified?
 
@@ -142,7 +142,7 @@ same original controller, HTTP transport, pinned worker image and restricted
 scorer. A shared worker limits each Python block to 30 seconds and 64 KiB of
 console output. It starts without network access or host mounts. Review these
 execution differences from the published native harness with the team before
-running parity. A keyless standard Terminus-2 smoke was attempted separately; one case produced a collected correct answer, one scored zero and one exceeded the CPU inference time limit. A longer smoke is being validated; no claim of a completed standard-agent experiment is made.
+running parity. A keyless standard Terminus-2 smoke was attempted separately; one case produced a collected correct answer, one scored zero and one exceeded the CPU inference time limit. A subsequent independent-case matrix completed all six trials with no execution exceptions. Terminus-2 with Qwen3 4B (qwen3:4b-instruct-2507-q4_K_M) collected answers for 3/3 cases and scored 1/3 (case-1077 correct); Qwen2.5-Coder 1.5B collected no answer files and scored 0/3. The Qwen3 route alone passed the pre-existing smoke gate. These fixed cases are integration checks, not a representative accuracy benchmark or a substitute for any team-required Codex/Claude-Code experiment. See [r56 validation and all raw artifacts](https://github.com/mimosapudical/adapters/actions/runs/46754470646).
 
 For a team-approved hosted endpoint, fill the plan, pull its digest-pinned image
 with Docker, and provide the API key in the execution environment:
@@ -221,7 +221,7 @@ logic itself uses only the Python standard library.
 - A missing answer scores zero. A missing scorer/gold or container error is an
   infrastructure failure and must not be described as model failure.
 - CI fails for missing trials, exceptions, incorrect rewards, or shared verification.
-- Publication links and the final standard-agent evidence remain pending; do not fabricate links or results to satisfy structural validation.
+- Publication links and provider billing remain pending; the r56 standard-agent integration smoke is complete. Do not fabricate links or results to satisfy structural validation.
 
 ## Citation
 
