@@ -1,7 +1,7 @@
 name: MedCalc approved model experiment
 on:
   push:
-    branches: [medcalc-55-budget-r45]
+    branches: [medcalc-55-run1-r46]
     paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
@@ -48,6 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
+      LAUNCH_RUN_ONE: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Launch MedCalc 55-case paired run 1 (r46)' }}
       MODEL_ID: ${{ inputs.model_id }}
       API_BASE: ${{ inputs.base_url }}
       APPROVED_BY: ${{ inputs.approved_by }}
@@ -74,8 +75,18 @@ jobs:
       - name: Run the offline Docker bridge check
         working-directory: src/medcalc-bench-verified
         run: bash scripts/smoke_native.sh "$GITHUB_WORKSPACE/native-smoke"
+      - name: Resume the completed pilot for the first formal round
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' }}
+        run: |
+          {
+            echo 'MODEL_ID=deepseek-v4.1-flash'
+            echo 'API_BASE=https://app.ppapi.ai/v1'
+            echo 'STAGE=run-1'
+            echo 'RESUME_RUN_ID=46585004696'
+            echo 'RESUME_RUN_ATTEMPT=1'
+          } >> "$GITHUB_ENV"
       - name: Verify the sponsor key has a funded limit of at most 50 USD
-        if: ${{ github.event_name == 'push' || !inputs.smoke_only }}
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only) }}
         env:
           MEDCALC_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
         run: |
@@ -91,7 +102,7 @@ jobs:
                   return None
 
           base = 'https://app.ppapi.ai/v1'
-          if os.environ['GITHUB_EVENT_NAME'] != 'push' and os.environ['API_BASE'] != base:
+          if os.environ['API_BASE'] != base:
               raise SystemExit('The sponsor key can only be used on the documented PPAPI endpoint.')
           key = os.environ['MEDCALC_API_KEY']
           if not key:
@@ -131,7 +142,7 @@ jobs:
           Path('approved-plan.json').write_text(json.dumps(p,indent=2))
           PY
       - name: Validate the preceding run
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot') }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -145,15 +156,15 @@ jobs:
             jq -e --arg sha "$predecessor_sha" --arg workflow ".github/workflows/medcalc-live-parity.yml" \
               '.head_sha == $sha and .path == $workflow and .conclusion == "success"'
       - name: Download preceding evidence
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot') }}
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.resume_run_id }}
-          name: medcalc-approved-model-${{ inputs.resume_run_id }}-${{ inputs.resume_run_attempt }}
+          run-id: ${{ env.RESUME_RUN_ID }}
+          name: medcalc-approved-model-${{ env.RESUME_RUN_ID }}-${{ env.RESUME_RUN_ATTEMPT }}
           path: restored-evidence
       - name: Restore the completed stages
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot') }}
         run: |
           source_dir="$GITHUB_WORKSPACE/restored-evidence/paid-evidence"
           test -f "$source_dir/experiment.json"
@@ -169,7 +180,7 @@ jobs:
           test ! -e "$source_dir/$STAGE"
           mv -- "$source_dir" "$GITHUB_WORKSPACE/paid-evidence"
       - name: Execute both sides in the required order
-        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
+        if: ${{ env.LAUNCH_RUN_ONE == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.smoke_only) }}
         env:
           OPENAI_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
         working-directory: src/medcalc-bench-verified
