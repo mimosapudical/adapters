@@ -1,15 +1,12 @@
 name: MedCalc sponsor quota audit
 on:
   push:
-    branches: [medcalc-sponsor-quota-r44]
+    branches: [medcalc-sponsor-spend-r47]
     paths: [.github/workflows/medcalc-sponsor-quota-audit.yml]
 permissions: {}
-concurrency:
-  group: medcalc-approved-model-experiment
-  cancel-in-progress: false
 jobs:
   quota:
-    if: ${{ github.run_attempt == 1 && github.event.head_commit.message == 'Read MedCalc sponsor quota without inference' }}
+    if: ${{ github.run_attempt == 1 && github.event.head_commit.message == 'Read current MedCalc sponsor spend (r47)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -71,9 +68,7 @@ jobs:
                             if type(data.get(name)) in (int, float, bool) or
                             data.get(name) in ("USD", "CNY", "TOKENS", "CUSTOM")}
 
-          paths = ("/api/usage/token/", "/api/status", "/v1/api/status",
-                   "/v1/dashboard/billing/subscription", "/v1/dashboard/billing/usage",
-                   "/dashboard/billing/subscription", "/dashboard/billing/usage")
+          paths = ("/v1/dashboard/billing/subscription", "/v1/dashboard/billing/usage")
           with concurrent.futures.ThreadPoolExecutor() as executor:
               for path, data in executor.map(query, paths):
                   encrypted = subprocess.run(
