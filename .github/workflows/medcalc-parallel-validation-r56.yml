@@ -1,0 +1,208 @@
+name: MedCalc independent final checks r56
+on:
+  workflow_dispatch:
+  push:
+    branches: [medcalc-parallel-validation-r56]
+    paths: ['.github/workflows/medcalc-parallel-validation-r56.yml']
+permissions:
+  contents: read
+jobs:
+  clean-candidate-metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate clean checkout before creating virtual environment
+        run: |
+          mkdir audit-r56
+          python scripts/validate_adapter.py src/medcalc-bench-verified --output audit-r56/validation.md --json-output audit-r56/validation.json
+          git diff --check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-metadata-r56-${{ github.run_id }}-${{ github.run_attempt }}
+          path: audit-r56/
+  registry-and-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: src/medcalc-bench-verified
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Stage and compare the full and parity registry manifests
+        run: |
+          uv sync --locked
+          uv run --locked python -m unittest discover -s tests
+          mkdir "$GITHUB_WORKSPACE/registry-r56"
+          uv run --locked medcalc-bench-verified --output-dir "$RUNNER_TEMP/medcalc-full"
+          uv run --locked medcalc-bench-verified --split parity --output-dir "$RUNNER_TEMP/medcalc-parity"
+          for split in full parity; do
+            root="$RUNNER_TEMP/medcalc-$split"
+            uv run --locked harbor init medcalc-bench-verified/medcalc-bench-verified --dataset --output-dir "$root" --author 'MedCalc-Bench contributors' --description 'MedCalc-Bench Verified, adapted for Harbor by Jingzhi Chen.'
+            cp "$root/dataset.toml" "$GITHUB_WORKSPACE/registry-r56/$split.toml"
+          done
+          uv run --locked python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from harbor.models.dataset.manifest import DatasetManifest
+          root = Path(os.environ["GITHUB_WORKSPACE"]) / "registry-r56"
+          manifests = {}
+          for split, count in [("full", 1100), ("parity", 55)]:
+              entries = DatasetManifest.from_toml_file(root / f"{split}.toml").tasks
+              manifests[split] = {task.name: task.digest for task in entries}
+              assert len(entries) == len(manifests[split]) == count
+          assert all(manifests["full"][name] == digest for name, digest in manifests["parity"].items())
+          (root / "manifest-check.json").write_text(json.dumps({"full": 1100, "parity": 55, "parity_digests_match_full": True}))
+          PY
+      - name: Verify staged task execution in Docker
+        run: |
+          if ! docker info >/dev/null 2>&1; then sudo systemctl start docker; fi
+          for split in full parity; do
+            jobs="$GITHUB_WORKSPACE/registry-r56/jobs"
+            uv run --locked harbor run -p "$RUNNER_TEMP/medcalc-$split" -a oracle -n 1 --max-retries 0 --include-task-name case-19 --jobs-dir "$jobs" --job-name "oracle-$split"
+            uv run --locked python scripts/assert_job.py "$jobs/oracle-$split" --expected-count 1 --reward 1
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-registry-r56-${{ github.run_id }}-${{ github.run_attempt }}
+          path: registry-r56/
+          retention-days: 90
+  cli-matrix:
+    name: CLI ${{ matrix.route }} case-${{ matrix.case_id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [qwen3-4b, qwen25-1p5b]
+        case_id: [19, 202, 1077]
+        include:
+          - route: qwen3-4b
+            model: qwen3:4b-instruct-2507-q4_K_M
+            digest: 0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
+          - route: qwen25-1p5b
+            model: qwen2.5-coder:1.5b
+            digest: d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668
+    env:
+      MODEL: ${{ matrix.model }}
+      MODEL_DIGEST: ${{ matrix.digest }}
+      CASE_ID: ${{ matrix.case_id }}
+      ROUTE: ${{ matrix.route }}
+    defaults:
+      run:
+        working-directory: src/medcalc-bench-verified
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Prepare one fixed task
+        run: |
+          mkdir "$GITHUB_WORKSPACE/cli-r56"
+          uv sync --locked
+          if ! docker info >/dev/null 2>&1; then sudo systemctl start docker; fi
+          uv run --locked medcalc-bench-verified --output-dir "$RUNNER_TEMP/medcalc-cli" --task-ids "$CASE_ID"
+      - name: Start and verify the pinned local model
+        run: |
+          docker run -d --name medcalc-ollama -p 127.0.0.1:11434:11434             -e OLLAMA_NO_CLOUD=1 -e OLLAMA_NUM_PARALLEL=1 ollama/ollama:0.12.11@sha256:04c2fa3ba82b69ee211216b355b1d5dacfb7704b2cf734039bf126a857a5bc09
+          curl --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 -fsS http://127.0.0.1:11434/api/version > "$GITHUB_WORKSPACE/cli-r56/ollama-version.json"
+          docker exec medcalc-ollama ollama pull "$MODEL"
+          curl -fsS http://127.0.0.1:11434/api/tags > "$GITHUB_WORKSPACE/cli-r56/model-tags.json"
+          jq -e --arg model "$MODEL" --arg digest "$MODEL_DIGEST" 'any(.models[]; .name == $model and .digest == $digest)' "$GITHUB_WORKSPACE/cli-r56/model-tags.json" >/dev/null
+      - name: Record bounded inference preflight
+        run: |
+          curl --max-time 180 -fsS http://127.0.0.1:11434/api/generate \
+            -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg model "$MODEL" '{model:$model,prompt:"Return the number 2.",stream:false,options:{num_predict:16}}')" \
+            > "$GITHUB_WORKSPACE/cli-r56/preflight.json"
+          jq -e '.done == true and (.eval_count > 0)' "$GITHUB_WORKSPACE/cli-r56/preflight.json"
+      - name: Run independent fixed-case standard agent
+        env:
+          OPENAI_API_KEY: ollama
+        run: |
+          uv run --locked harbor run -p "$RUNNER_TEMP/medcalc-cli" -a terminus-2 -m "openai/$MODEL" -n 1 --max-retries 0 --agent-timeout-multiplier 3 \
+            --agent-kwarg api_base=http://127.0.0.1:11434/v1 --agent-kwarg max_turns=8 \
+            --agent-kwarg record_terminal_session=false --agent-kwarg enable_summarize=false \
+            --jobs-dir "$GITHUB_WORKSPACE/cli-r56/jobs" --job-name standard-agent
+          uv run --locked python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["GITHUB_WORKSPACE"]) / "cli-r56"
+          paths = list((root / "jobs" / "standard-agent").glob("*/result.json"))
+          assert len(paths) == 1, paths
+          path = paths[0]
+          trial = json.loads(path.read_text())
+          row = trial["task_name"].rsplit("/", 1)[-1]
+          assert row == "case-" + os.environ["CASE_ID"]
+          assert not trial.get("exception_info"), path
+          assert trial["verifier_environment_mode"] == "separate", path
+          reward = trial["verifier_result"]["rewards"]["reward"]
+          assert reward in (0, 1)
+          answer = (path.parent / "artifacts" / "answer.txt").is_file()
+          assert reward == 0 or answer, path
+          result = {"route": os.environ["ROUTE"], "model": os.environ["MODEL"], "case": row, "reward": reward, "answer_collected": answer}
+          (root / "case-result.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result))
+          PY
+      - name: Preserve inference server logs
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/cli-r56"
+          docker logs medcalc-ollama > "$GITHUB_WORKSPACE/cli-r56/ollama.log" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-cli-r56-${{ matrix.route }}-${{ matrix.case_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cli-r56/
+          retention-days: 90
+  cli-route-audit:
+    if: always()
+    needs: [cli-matrix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: medcalc-cli-r56-*-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cli-evidence-r56
+      - name: Evaluate each entire route without mixing models
+        run: |
+          mkdir route-audit-r56
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          expected = {"case-19", "case-202", "case-1077"}
+          models = {"qwen3-4b": "qwen3:4b-instruct-2507-q4_K_M", "qwen25-1p5b": "qwen2.5-coder:1.5b"}
+          routes = {key: {} for key in models}
+          for path in Path("cli-evidence-r56").rglob("case-result.json"):
+              r = json.loads(path.read_text())
+              route, row = r["route"], r["case"]
+              assert r["model"] == models[route] and row in expected and row not in routes[route]
+              assert r["reward"] in (0, 1) and (r["reward"] == 0 or r["answer_collected"])
+              routes[route][row] = r
+          summary = {}
+          for route, rows in routes.items():
+              summary[route] = {"cases": rows, "missing": sorted(expected - rows.keys()), "passes_original_smoke_gate": set(rows) == expected and any(r["reward"] == 1 and r["answer_collected"] for r in rows.values())}
+          Path("route-audit-r56/summary.json").write_text(json.dumps(summary, indent=2))
+          print(json.dumps(summary, indent=2))
+          assert any(r["passes_original_smoke_gate"] for r in summary.values()), "Neither complete independent model route passed the smoke gate."
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-route-audit-r56-${{ github.run_id }}-${{ github.run_attempt }}
+          path: route-audit-r56/
+          retention-days: 90
