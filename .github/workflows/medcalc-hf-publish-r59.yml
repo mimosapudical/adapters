@@ -1,0 +1,167 @@
+name: MedCalc evidence publication r59
+on:
+  push:
+    branches: [medcalc-hf-publish-r59]
+    paths: ['.github/workflows/medcalc-hf-publish-r59.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: medcalc-hf-publication
+  cancel-in-progress: false
+jobs:
+  publish-hf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Recover exact previously validated artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/medcalc-input-r59"
+          for id in 15496576241 14494602706 15546440362 15543918531 15545254509 15546580269 15543383066 15543948565 15543687973; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/medcalc-input-r59/github-actions-artifact-$id.zip"
+          done
+          python - "$RUNNER_TEMP/medcalc-input-r59" "$RUNNER_TEMP/medcalc-evidence-r59" <<'PY'
+          import hashlib,json,re,sys,zipfile
+          from pathlib import Path
+          src=Path(sys.argv[1]); dst=Path(sys.argv[2]); dst.mkdir(parents=True,exist_ok=False)
+          ids={15496576241:'371754598a9eb86fdd6a16bdce40eff6fddc7fc19f68afa48fef3c9f01205492',14494602706:'b3a380ce4f731d225cfd1b1cb0a8849204437a8b3336da44696a20df01f1b21f',15546440362:'11b20c8d6d560b0c9db4c0e4b8453793533a4f0eaabb572aaf7b2da3ee11fc38',15543918531:'9f247bf0b06640c8587fc69162fddd1d58b59e8b08b40e87470efd689505bc08',15545254509:'1cf68129d0a9bab3b92062ebc61f23f1c10453d6a70eb97229f58374a3a452cb',15546580269:'55d353410553aff17ceae7d05d29df2125844e90c0db409bb424bb900ff17323',15543383066:'804c82c50c21ecb4448796efb1197067b40f15384bb3fb27bf23171088744a82',15543948565:'43e36817c746fec6550a1d38ea482fe9cd51edb88e259fa5d14521db313664d3',15543687973:'451d3acd9b966098acdd8adb7aa85acfd14180e06f165b92d30c734f42d2c427'}
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def load(i):
+           p=src/f'github-actions-artifact-{i}.zip'; assert sha(p.read_bytes())==ids[i],i
+           z=zipfile.ZipFile(p);assert z.testzip() is None;return z
+          patterns=[rb'hf_[A-Za-z0-9]{20,}',rb'sk-[A-Za-z0-9_-]{20,}',rb'(?i)Bearer\s+[a-z0-9._-]{20,}',rb'(?i)"(?:api_key|api_token|authorization|access_token)"\s*:\s*"[^"\s]{12,}"']
+          def put(n,b):
+           p=dst/n; assert p.resolve().is_relative_to(dst.resolve()) and not p.exists(),n
+           assert not any(re.search(pat,b) for pat in patterns),f'Possible secret in {n}'
+           p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b)
+          def cp(z,n,to):put(to,z.read(n))
+          with load(15496576241) as z:
+           for r in range(1,4):
+            prefix=f'paid-evidence/run-{r}/'
+            for n in z.namelist():
+             for side in ('original','harbor'):
+              p=prefix+side+'/'
+              if n.startswith(p) and not n.endswith('/'):
+               cp(z,n,f'{side}_parity/run-{r}/'+n[len(p):])
+            for side,n in [('original','original/result.json'),('harbor','harbor-summary.json')]:cp(z,prefix+n,f'results_collection/result_{side}_trial{r}.json')
+           for n in ('comparison.json','experiment.json'):cp(z,'paid-evidence/'+n,'provenance/'+n)
+           cp(z,'src/medcalc-bench-verified/approved-plan.json','provenance/approved-plan.json')
+          with load(14494602706) as z:
+           for n in z.namelist():
+            if n.endswith('/'):continue
+            if n=='reference-summary-r14.json':cp(z,n,'oracle/'+n)
+            elif re.search(r'/oracle-\d+/',n):cp(z,n,'oracle/'+n)
+            elif re.search(r'/nop-\d+/',n):cp(z,n,'controls/'+n)
+          with load(15546440362) as z:cp(z,'summary.json','standard_agent_smoke/summary.json')
+          for i,route,case in [(15543918531,'qwen3-4b',19),(15545254509,'qwen3-4b',1077),(15546580269,'qwen3-4b',202),(15543383066,'qwen25-1p5b',19),(15543948565,'qwen25-1p5b',202),(15543687973,'qwen25-1p5b',1077)]:
+           with load(i) as z:
+            for n in z.namelist():
+             if not n.endswith('/'):cp(z,n,f'standard_agent_smoke/{route}/case-{case}/'+n)
+          put('README.md',b'''# MedCalc-Bench Verified parity evidence (publication candidate)
+          
+          Three paired 55-case runs: original 28, 20, 25; Harbor 22, 21, 25 correct. Accuracy mean and sample SEM: 44.2424 +/- 4.2424% vs 41.2121 +/- 2.1852%. Run ranges overlap, not a statistical equivalence claim. Oracle 1100/1100, Nop 1100/1100 zero reward; accepted shards include infrastructure recovery shard 8. Qwen3 4B Terminus-2 smoke: 1/3, all three answers collected, zero exceptions. Qwen2.5 Coder 1.5B: 0/3, zero answers, zero exceptions. Smoke is not representative accuracy. Original source: https://github.com/nikhilk7153/MedCalc-Bench-Verified (pinned revision in config). Public source attribution and CC-BY-SA 4.0 apply. Raw evidence sources: https://github.com/mimosapudical/adapters/actions/runs/46616363474 , https://github.com/mimosapudical/adapters/actions/runs/44444712671 , https://github.com/mimosapudical/adapters/actions/runs/46754470646 . Actual provider billing unknown. Candidate layout follows the documented folder contract; maintainer format and publication acceptance not yet verified. No HF upload or PR is implied.
+          ''')
+          put('config.yaml',b'''adapter_name: medcalc-bench-verified
+          model: deepseek-v4.1-flash
+          agent: medcalc-native@801592132bfd833f049b517a4e013e00a5fc40fa+bridge-0.2
+          source_revision: 801592132bfd833f049b517a4e013e00a5fc40fa
+          parity_benchmark_size: 55
+          number_of_runs: 3
+          sampling_seed: 1331887535
+          parity_costs: null
+          ''')
+          files=sorted(p for p in dst.rglob('*') if p.is_file()); manifest=''.join(f'{sha(p.read_bytes())}  {p.relative_to(dst).as_posix()}\n' for p in files).encode();print(len(files),sha(manifest));assert len(files)==19642 and sha(manifest)=='eb98ceec34c22f44df51b877067756c86bc18f1e9a09ce4fdd008e13b681e0de';put('SHA256SUMS',manifest)
+          PY
+      - name: Install publication client
+        run: |
+          python -m pip install 'huggingface_hub==0.34.4'
+          git lfs version
+      - name: Create or reuse only the MedCalc parity PR
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$HF_TOKEN" || { echo 'HF_TOKEN secret is missing'; exit 1; }
+          mkdir "$RUNNER_TEMP/medcalc-publication-r59"
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          from huggingface_hub import HfApi
+          api=HfApi(token=os.environ["HF_TOKEN"])
+          user=api.whoami()["name"]
+          repo="harborframework/parity-experiments"
+          title="Add parity experiments for medcalc-bench-verified"
+          assert user=="Nikki11111111111111", "HF token belongs to a different account; stop for review."
+          matches=[d for d in api.get_repo_discussions(repo,repo_type="dataset") if d.is_pull_request and d.status=="open" and "medcalc" in d.title.lower()]
+          if matches:
+              assert len(matches)==1 and matches[0].author==user and matches[0].title==title, "Existing MedCalc PR needs manual review; refusing duplicate."
+              pr=matches[0]
+          else:
+              assert not api.file_exists(repo,"adapters/medcalc-bench-verified/README.md",repo_type="dataset"), "Existing dataset path; refusing overwrite."
+              pr=api.create_pull_request(repo,title=title,description="Three paired 55-case parity runs and full oracle/Nop evidence; r56 independent CLI smoke. Actual provider billing pending. No statistical equivalence claim.",repo_type="dataset")
+          path=Path(os.environ["RUNNER_TEMP"])/"medcalc-publication-r59"/"pr.json"
+          path.write_text(json.dumps({"repo_id":repo,"number":pr.num,"url":pr.url,"user":user},indent=2))
+          print(pr.url)
+          PY
+          export GIT_ASKPASS="$RUNNER_TEMP/medcalc-hf-askpass-r59"
+          cat > "$GIT_ASKPASS" <<'SH'
+          #!/bin/sh
+          case "$1" in *Username*) printf '%s\n' 'Nikki11111111111111';; *) printf '%s\n' "$HF_TOKEN";; esac
+          SH
+          chmod 700 "$GIT_ASKPASS"
+          export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
+          number="$(jq -er .number "$RUNNER_TEMP/medcalc-publication-r59/pr.json")"
+          case "$number" in ''|*[!0-9]*) exit 1;; esac
+          mkdir "$RUNNER_TEMP/medcalc-hf-worktree-r59"
+          cd "$RUNNER_TEMP/medcalc-hf-worktree-r59"
+          git init
+          git remote add origin https://huggingface.co/datasets/harborframework/parity-experiments
+          git lfs install --local
+          git sparse-checkout init --cone
+          git sparse-checkout set adapters/medcalc-bench-verified
+          git fetch --depth 1 --filter=blob:none origin "refs/pr/$number"
+          git checkout --detach FETCH_HEAD
+          target=adapters/medcalc-bench-verified
+          if git ls-tree -r --name-only HEAD -- "$target" | grep -q .; then
+            git show "HEAD:$target/SHA256SUMS" > "$RUNNER_TEMP/existing-manifest-r59"
+            cmp "$RUNNER_TEMP/existing-manifest-r59" "$RUNNER_TEMP/medcalc-evidence-r59/SHA256SUMS"
+            echo "Existing PR already contains the matching manifest; no overwrite."
+          else
+            mkdir -p "$target"
+            cp -a "$RUNNER_TEMP/medcalc-evidence-r59/." "$target/"
+            (cd "$target" && sha256sum -c --quiet SHA256SUMS)
+            test -z "$(find "$target" -type f -size +10M -print -quit)"
+            git add -- "$target"
+            test "$(git diff --cached --name-only | wc -l)" -eq 19643
+            git diff --cached --name-only | awk '$0 !~ /^adapters\/medcalc-bench-verified\// {exit 1}'
+            git -c user.name='MedCalc adapter contributor' -c user.email='153621177+mimosapudical@users.noreply.github.com' commit -m 'Add MedCalc-Bench Verified parity and oracle evidence'
+            git push origin "HEAD:refs/pr/$number"
+          fi
+          remote="$(git ls-remote origin "refs/pr/$number" | cut -f1)"
+          test "$remote" = "$(git rev-parse HEAD)"
+          echo "$remote" > "$RUNNER_TEMP/medcalc-publication-r59/remote-sha.txt"
+          python - <<'PY'
+          import os,json,hashlib
+          from pathlib import Path
+          from huggingface_hub import hf_hub_download
+          root=Path(os.environ["RUNNER_TEMP"])/"medcalc-publication-r59"
+          pr=json.loads((root/"pr.json").read_text())
+          remote=(root/"remote-sha.txt").read_text().strip()
+          p=hf_hub_download(pr["repo_id"],"adapters/medcalc-bench-verified/SHA256SUMS",repo_type="dataset",revision=remote,token=os.environ["HF_TOKEN"])
+          assert hashlib.sha256(Path(p).read_bytes()).hexdigest()=="eb98ceec34c22f44df51b877067756c86bc18f1e9a09ce4fdd008e13b681e0de"
+          print("Remote manifest verified:",pr["url"])
+          (root/"verified.json").write_text(json.dumps({"url":pr["url"],"commit":remote,"files":19643,"manifest_verified":True},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-hf-publication-r59-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/medcalc-publication-r59/
+          if-no-files-found: warn
