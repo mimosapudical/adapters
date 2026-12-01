@@ -113,6 +113,29 @@ class NativeTests(unittest.TestCase):
                          {row['Category'] for row in self.rows})
         self.assertEqual(ids, select_starter_ids(list(reversed(self.rows)), pilot))
 
+    def test_calculator_sample_is_random_reproducible_and_covers_every_calculator(self):
+        from medcalc_bench_verified.parity import sample_calculator_ids, validate_plan_rows
+        from medcalc_bench_verified.source import REVISION
+
+        seed = 1331887535
+        ids = sample_calculator_ids(self.rows, seed)
+        lookup = {row['Row Number']: row for row in self.rows}
+        self.assertEqual(len(ids), 55)
+        self.assertEqual({lookup[row_id]['Calculator ID'] for row_id in ids},
+                         {row['Calculator ID'] for row in self.rows})
+        self.assertEqual(ids, sample_calculator_ids(list(reversed(self.rows)), seed))
+        self.assertNotEqual(ids, sample_calculator_ids(self.rows, seed + 1))
+        pilot = ['8', '45', '998', '25', '68']
+        self.assertTrue(set(pilot) - set(ids))
+        plan = dict(source_revision=REVISION, approved_by='fixture', approval_reference='fixture',
+                    base_url='https://example.com/v1', image='python@sha256:' + 'a' * 64,
+                    model='fixture', runs_per_side=3, sampling_seed=seed, task_ids=ids, pilot_ids=pilot)
+        validate_plan(plan)
+        validate_plan_rows(plan, self.rows)
+        with self.assertRaisesRegex(ValueError, 'recorded random draw'):
+            validate_plan_rows({**plan, 'sampling_seed': seed + 1}, self.rows)
+
+
 class ReportingTests(unittest.TestCase):
     def test_sem_and_overlap(self):
         from medcalc_bench_verified.run_paired import comparison
