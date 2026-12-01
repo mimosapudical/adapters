@@ -1,0 +1,85 @@
+name: MedCalc sponsor quota audit
+on:
+  push:
+    branches: [medcalc-sponsor-quota-r44]
+    paths: [.github/workflows/medcalc-sponsor-quota-audit.yml]
+permissions: {}
+concurrency:
+  group: medcalc-approved-model-experiment
+  cancel-in-progress: false
+jobs:
+  quota:
+    if: ${{ github.run_attempt == 1 && github.event.head_commit.message == 'Read MedCalc sponsor quota without inference' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Query sponsor metadata without inference
+        env:
+          MEDCALC_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
+        run: |
+          cat > quota-public.pem <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhjWCCDAQ01OHto8HiQcx
+          Z722cXWzW2KPQWSU3f4XeZrM+UgoSLB/6D3dtiBYabZVbxOqG86/NLMC/c22CLp3
+          hklOU6D3wY3vtgSJCZ76phXMh05Uvx0hgDPJox+ajAv5kQm1qukvceI4756uJw5E
+          XR9xpgu+3iJPoYPHdonlH8R07puEqGeOz9EP2lMA9s2AZhNUva7R9/tTEf5O4TsZ
+          L/uKv3Ise2vhgEF96yJG6SO3UjnCCw0w/6ytR9ZOnQHH96JjiR9eeHD24yQrp2jg
+          l1WMCh/BY80k3pDriI3EM7qVUSJhEB2IFjPlFxkxnos1YXka8TWGa43/hpsLyXM8
+          ZwIDAQAB
+          -----END PUBLIC KEY-----
+          PEM
+          python - <<'PY'
+          import base64
+          import concurrent.futures
+          import json
+          import os
+          import subprocess
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          key = os.environ["MEDCALC_API_KEY"]
+          if not key:
+              raise SystemExit("Missing MEDCALC_API_KEY")
+
+          def query(path):
+              headers = {} if path.endswith("/status") else {"Authorization": "Bearer " + key}
+              req = Request("https://app.ppapi.ai" + path, headers=headers)
+              try:
+                  with build_opener(NoRedirect).open(req, timeout=12) as reply:
+                      data = json.load(reply)
+              except HTTPError as error:
+                  return path, {"http": error.code}
+              except (ValueError, URLError, TimeoutError):
+                  return path, {"error": "No JSON response"}
+              if not isinstance(data, dict):
+                  return path, {"error": "Unexpected response"}
+              fields = {
+                  "code": "ok", "success": "success", "total_granted": "granted",
+                  "total_used": "used", "total_available": "balance",
+                  "unlimited_quota": "unlimited", "quota_per_unit": "units",
+                  "hard_limit_usd": "limit", "total_usage": "usage",
+                  "quota_display_type": "currency", "usd_exchange_rate": "fx",
+              }
+              details = data.get("data")
+              if isinstance(details, dict):
+                  data = {**data, **details}
+              return path, {short: data[name] for name, short in fields.items()
+                            if type(data.get(name)) in (int, float, bool) or
+                            data.get(name) in ("USD", "CNY", "TOKENS", "CUSTOM")}
+
+          paths = ("/api/usage/token/", "/api/status", "/v1/api/status",
+                   "/v1/dashboard/billing/subscription", "/v1/dashboard/billing/usage",
+                   "/dashboard/billing/subscription", "/dashboard/billing/usage")
+          with concurrent.futures.ThreadPoolExecutor() as executor:
+              for path, data in executor.map(query, paths):
+                  encrypted = subprocess.run(
+                      ["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", "quota-public.pem",
+                       "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"],
+                      input=json.dumps(data, separators=(",", ":")).encode(), capture_output=True, check=True,
+                  ).stdout
+                  print("QUOTA_AUDIT", path, base64.b64encode(encrypted).decode())
+          PY
