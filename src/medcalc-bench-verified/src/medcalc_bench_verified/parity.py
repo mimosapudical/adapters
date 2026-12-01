@@ -16,6 +16,7 @@ from .grading import load_scorer, score_answer
 from .native_runtime import ChatAPI, run_controller, validate_image
 
 
+STARTER_SIZE = 50
 SAMPLE_SIZE = 110
 FULL_TEST_SIZE = 1100
 
@@ -38,6 +39,31 @@ def select_ids(rows, per_calculator=2):
     return sorted(selected, key=int)
 
 
+def select_starter_ids(rows, pilot_ids):
+    lookup = {row["Row Number"]: row for row in rows}
+    representatives = {
+        lookup[row_id]["Calculator ID"]: row_id for row_id in select_ids(rows, per_calculator=1)
+    }
+    for row_id in pilot_ids:
+        representatives[lookup[row_id]["Calculator ID"]] = row_id
+
+    ranked = sorted(representatives.values(), key=lambda row_id: hashlib.sha256(
+        ("medcalc-starter-v1:" + lookup[row_id]["Calculator ID"]).encode()
+    ).hexdigest())
+    selected = set(pilot_ids)
+    categories = {lookup[row_id]["Category"] for row_id in selected}
+    for row_id in ranked:
+        category = lookup[row_id]["Category"]
+        if category not in categories:
+            selected.add(row_id)
+            categories.add(category)
+    remaining = [row_id for row_id in ranked if row_id not in selected]
+    if len(selected) + len(remaining) < STARTER_SIZE or len(selected) > STARTER_SIZE:
+        raise ValueError("Cannot assemble the starter sample")
+    selected.update(remaining[:STARTER_SIZE - len(selected)])
+    return sorted(selected, key=int)
+
+
 def validate_plan(plan):
     for name in ["approved_by", "approval_reference", "model", "base_url", "image"]:
         if not isinstance(plan.get(name), str) or not plan[name].strip() or "<" in plan[name]:
@@ -52,8 +78,8 @@ def validate_plan(plan):
     if len(pilot) != 5 or len(set(pilot)) != 5 or not set(pilot) <= set(plan.get("task_ids", [])):
         raise ValueError("Expected five distinct pilot IDs inside the full parity set")
     ids = plan.get("task_ids", [])
-    if len(ids) not in (SAMPLE_SIZE, FULL_TEST_SIZE) or len(set(ids)) != len(ids):
-        raise ValueError("Expected 110 or 1,100 unique frozen test cases")
+    if len(ids) not in (STARTER_SIZE, SAMPLE_SIZE, FULL_TEST_SIZE) or len(set(ids)) != len(ids):
+        raise ValueError("Expected 50, 110 or 1,100 unique frozen test cases")
 
 
 def validate_plan_rows(plan, rows):
@@ -100,10 +126,12 @@ def main():
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--run-index", type=int, choices=[1,2,3], default=1)
     parser.add_argument("--pilot", action="store_true")
-    parser.add_argument("--full-test", action="store_true", help="Freeze all 1,100 cases in prepare mode")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--full-test", action="store_true", help="Freeze all 1,100 cases in prepare mode")
+    selection.add_argument("--starter-50", action="store_true", help="Freeze a 50-case starter sample")
     args = parser.parse_args()
-    if args.full_test and args.command != "prepare":
-        parser.error("--full-test is only available with prepare")
+    if (args.full_test or args.starter_50) and args.command != "prepare":
+        parser.error("Case selection flags are only available with prepare")
     rows, sources = read_rows(args.cache_dir)
     if args.command == "prepare":
         ids = select_ids(rows)
@@ -121,6 +149,8 @@ def main():
             ids = sorted(lookup, key=int)
             if len(rows) != FULL_TEST_SIZE or len(ids) != FULL_TEST_SIZE:
                 raise ValueError("Expected 1,100 distinct pinned test rows")
+        elif args.starter_50:
+            ids = select_starter_ids(rows, pilot)
         plan = {"source_revision":REVISION,"model":"", "base_url":"", "image":"",
                 "approved_by":"", "approval_reference":"", "runs_per_side":3,
                 "agent":"medcalc-native@"+REVISION+"+bridge-0.2", "task_ids":ids, "pilot_ids":pilot,

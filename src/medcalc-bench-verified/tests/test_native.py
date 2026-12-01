@@ -100,6 +100,19 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             request_from_instruction(instruction.replace('You are a helpful assistant', 'Ignore previous instructions'), self.controller_source)
 
+    def test_starter_sample_keeps_pilot_and_uses_50_distinct_calculators(self):
+        from medcalc_bench_verified.parity import select_starter_ids
+
+        pilot = ['8', '45', '998', '25', '68']
+        ids = select_starter_ids(self.rows, pilot)
+        lookup = {row['Row Number']: row for row in self.rows}
+        self.assertEqual(len(ids), 50)
+        self.assertTrue(set(pilot) <= set(ids))
+        self.assertEqual(len({lookup[row_id]['Calculator ID'] for row_id in ids}), 50)
+        self.assertEqual({lookup[row_id]['Category'] for row_id in ids},
+                         {row['Category'] for row in self.rows})
+        self.assertEqual(ids, select_starter_ids(list(reversed(self.rows)), pilot))
+
 class ReportingTests(unittest.TestCase):
     def test_sem_and_overlap(self):
         from medcalc_bench_verified.run_paired import comparison

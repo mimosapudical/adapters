@@ -1,0 +1,91 @@
+name: MedCalc approved model experiment
+on:
+  workflow_dispatch:
+    inputs:
+      smoke_only:
+        description: Run three offline Docker cases without model credentials
+        type: boolean
+        required: true
+        default: true
+      model_id:
+        description: Exact model ID confirmed by the Harbor team
+        required: false
+      base_url:
+        description: Team-provided HTTPS API base ending in /v1
+        required: false
+      approved_by:
+        description: Team member who confirmed the parity plan
+        required: false
+      approval_reference:
+        description: Link to that confirmation
+        required: false
+      pilot_only:
+        description: Run five pilot cases only. Uncheck to add one paired round of 50.
+        type: boolean
+        required: true
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: medcalc-approved-model-experiment
+  cancel-in-progress: false
+jobs:
+  approved-paired-experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      MODEL_ID: ${{ inputs.model_id }}
+      API_BASE: ${{ inputs.base_url }}
+      APPROVED_BY: ${{ inputs.approved_by }}
+      APPROVAL_REFERENCE: ${{ inputs.approval_reference }}
+      PILOT_ONLY: ${{ inputs.pilot_only }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Ensure Docker is running
+        run: |
+          if ! docker info >/dev/null 2>&1; then sudo systemctl start docker; fi
+          docker info
+      - name: Run the offline Docker bridge check
+        working-directory: src/medcalc-bench-verified
+        run: bash scripts/smoke_native.sh "$GITHUB_WORKSPACE/native-smoke"
+      - name: Prepare the approved plan
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
+        working-directory: src/medcalc-bench-verified
+        run: |
+          uv sync --locked
+          uv run --locked python -m medcalc_bench_verified.parity prepare --starter-50 --output starter-plan.json
+          uv run python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from medcalc_bench_verified.parity import validate_plan
+          p=json.loads(Path('starter-plan.json').read_text())
+          image=json.loads(Path('validation/parity-plan.proposed-r15.json').read_text())['image']
+          p.update(model=os.environ['MODEL_ID'],base_url=os.environ['API_BASE'],image=image,approved_by=os.environ['APPROVED_BY'],approval_reference=os.environ['APPROVAL_REFERENCE'],status='50-case starter execution configuration')
+          validate_plan(p)
+          Path('approved-plan.json').write_text(json.dumps(p,indent=2))
+          PY
+      - name: Execute both sides in the required order
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.MEDCALC_API_KEY }}
+        working-directory: src/medcalc-bench-verified
+        run: |
+          uv run python - <<'PY'
+          import os, subprocess, sys
+          args=[sys.executable,'-m','medcalc_bench_verified.run_paired','--plan','approved-plan.json','--output',os.environ['GITHUB_WORKSPACE']+'/paid-evidence']
+          args.extend(['--pilot-only'] if os.environ['PILOT_ONLY']=='true' else ['--through-run','1'])
+          subprocess.run(args,check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: medcalc-approved-model-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            native-smoke/jobs/
+            paid-evidence/
+            src/medcalc-bench-verified/approved-plan.json
+          retention-days: 90
