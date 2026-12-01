@@ -58,8 +58,7 @@ Each role has its own Dockerfile. Only the verifier image contains grading code 
 
 ## Run Evaluation / Harness
 
-Use `harbor run -p` for local evaluation. After the team publishes the dataset,
-use `harbor run -d <published-dataset-id>`. The proposed release tags are `v1.0`
+After the team publishes the dataset, use `harbor run -d medcalc-bench-verified/medcalc-bench-verified`; until then use `harbor run -p` for local evaluation. The proposed release tags are `v1.0`
 for the full dataset and `parity` for the frozen subset.
 
 For local reproduction, from this directory:
@@ -124,7 +123,7 @@ uv run --locked medcalc-bench-verified --split parity --output-dir datasets/medc
 
 All six sides have exactly the same 55 distinct frozen row IDs, with binary rewards. The original range is 36.36–50.91%; Harbor is 38.18–45.45%; the ranges overlap. This meets the range criterion, not a formal equivalence test. The earlier 110-case selection is retained for pre-publication validation only.
 
-[Round 1](https://github.com/mimosapudical/adapters/actions/runs/46588199408), [Round 2](https://github.com/mimosapudical/adapters/actions/runs/46616140814), [Round 3 and cumulative raw evidence](https://github.com/mimosapudical/adapters/actions/runs/46616363474). The third artifact includes all stages, plan, source-file hashes and comparison.json. Actual provider billing and publication links have not yet been verified.
+[Round 1](https://github.com/mimosapudical/adapters/actions/runs/46588199408), [Round 2](https://github.com/mimosapudical/adapters/actions/runs/46616140814), [Round 3 and cumulative raw evidence](https://github.com/mimosapudical/adapters/actions/runs/46616363474). The third artifact includes all stages, plan, source-file hashes and comparison.json. See Notes & Caveats for actual recorded usage, billing limitations and publication links.
 
 To prepare a full-test plan, run `uv run python -m medcalc_bench_verified.parity
 prepare --full-test --output full-test-plan.json` on one line. This freezes all
@@ -177,9 +176,15 @@ Report original/Harbor raw run scores, mean ± sample SEM, per-calculator result
 errors, and the required overlap of run-score ranges. SEM = sample standard
 deviation / sqrt(number of runs). Range overlap is the repository's acceptance
 rule, not a formal proof of statistical equivalence. Retain raw traces and actual
-API costs. Dataset and Hugging Face evidence publication remain pending.
+API costs. See Notes & Caveats for current publication status.
 
 ## Notes & Caveats
+
+**Sampling rationale.** The contributor reports that the initial maintainer guidance in Discord suggested 50 cases. We used 55 instead to cover every one of the 55 calculator types exactly once (each type has 20 test cases). This is a stratified, frozen sample, not a claim of separate approval for the expanded size.
+
+**Credit and usage accounting.** The retained pilot and three paired runs contain 340 case attempts and 3,482 recorded API calls (3,395 formal; 87 pilot), all reporting model deepseek-v4-1-flash-261017. Provider-reported usage: 13,027,380 input tokens (11,820,800 cached, included in input), 2,501,392 output tokens; 15,528,772 total. The sponsor budget was USD 50; actual USD/credit debits are not available in the retained traces and may include earlier attempts. `parity_costs` remains null until the provider statement is confirmed. No new paid calls were made for final integration or publication.
+
+**Publication status.** The official HF upload was rejected by the server file-count limit (1,367,622 files after push versus 1,000,000 allowed). All 19,643 files were preserved in a lossless contributor-hosted archive, uploaded and downloaded for SHA-256 verification in [publication CI](https://github.com/mimosapudical/adapters/actions/runs/46763287552). [Immutable evidence mirror](https://huggingface.co/datasets/Nikki11111111111111/medcalc-bench-verified-parity-evidence/tree/59c443b27de39f48377e0b7cc68095afc271afee); [official HF discussion/PR](https://huggingface.co/datasets/harborframework/parity-experiments/discussions/338) (draft, alternate storage acceptance pending). Archive SHA-256: `b10af299d775f64068ec878f45db3275258e9a1fa68b7b6c124e937c83d5b7eb`. [Dataset PR](https://github.com/harbor-framework/harbor-datasets/pull/332) is open; registry publication and post-publish validation remain pending.
 
 Reference validation used Harbor Docker and a separate verifier on all 1,100
 test cases. Oracle returned reward 1 on 1,100/1,100 and Nop returned reward 0 on
@@ -221,7 +226,7 @@ logic itself uses only the Python standard library.
 - A missing answer scores zero. A missing scorer/gold or container error is an
   infrastructure failure and must not be described as model failure.
 - CI fails for missing trials, exceptions, incorrect rewards, or shared verification.
-- Publication links and provider billing remain pending; the r56 standard-agent integration smoke is complete. Do not fabricate links or results to satisfy structural validation.
+- Actual provider billing, registry publication and official acceptance of the alternate HF evidence location remain pending.
 
 ## Citation
 
