@@ -99,6 +99,17 @@ modified cached inputs and unintended overwrites fail explicitly.
 
 ## Comparison with Original Benchmark (Parity)
 
+The 55-case paired cohort draws one row per calculator from the pinned
+20-row groups. The draw uses Python's `random.Random(1331887535)` with
+calculator IDs and within-group row IDs ordered numerically. The seed was
+chosen before evaluating this cohort. The plan records both the seed and
+selected IDs and both sides reuse it across stages. The five pilot IDs are
+kept separately and are not forced into the cohort.
+
+On the fork's `medcalc-55-random-r40` branch, choose `pilot` first, then
+`run-1`, `run-2`, and `run-3` using the previous successful run ID.
+Download the workflow artifact for the frozen plan and its exact task IDs.
+
 Formal model parity is pending, so `parity_experiment.json` is empty. The team
 coordinates the agent version, exact model, budget, prompt and tool interfaces,
 subset, and repeat count before the formal run.
@@ -137,14 +148,13 @@ For a team-approved hosted endpoint, fill the plan, pull its digest-pinned image
 with Docker, and provide the API key in the execution environment:
 
 ```bash
-uv run medcalc-bench-verified --split parity --output-dir /tmp/parity-tasks
 uv run python -m medcalc_bench_verified.run_paired --plan approved-plan.json --output /new/evidence-directory --pilot-only
 ```
 
 The five-case pilot summary records that full parity is incomplete. The
-[fork validation workflow](https://github.com/mimosapudical/adapters/blob/medcalc-parity-actions-r21/.github/workflows/medcalc-live-parity.yml)
-provides the same entry point. Keep `pilot_only=true` for the first run, select
-the reviewed ref, enter the team-confirmed plan details, and store the key as
+[fork validation workflow](https://github.com/mimosapudical/adapters/blob/medcalc-55-random-r40/.github/workflows/medcalc-live-parity.yml)
+provides the same entry point. Select `stage=pilot` for the first run, enter
+the team-confirmed plan details, and store the key as
 the `MEDCALC_API_KEY` repository Actions secret. Pushes run only the offline
 smoke. Live execution requires a manual dispatch with `smoke_only` turned off.
 
