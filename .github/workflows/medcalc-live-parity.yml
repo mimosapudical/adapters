@@ -1,7 +1,7 @@
 name: MedCalc approved model experiment
 on:
   push:
-    branches: [medcalc-55-random-r40]
+    branches: [medcalc-55-deepseek-r41]
     paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
@@ -11,8 +11,10 @@ on:
         required: true
         default: true
       model_id:
-        description: Exact model ID confirmed by the Harbor team
+        description: Exact model ID to use on both sides
+        type: string
         required: false
+        default: deepseek-v4.1-flash
       base_url:
         description: Team-provided HTTPS API base ending in /v1
         required: false
