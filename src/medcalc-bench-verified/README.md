@@ -4,7 +4,7 @@
 
 Full public test split: 1,100 cases, 55 calculators, 20 cases each. No training
 or one-shot examples are adapted. Full Docker reference validation is complete.
-Live-model parity and registry publication are pending.
+Three matched live-model parity runs are complete; registry publication and standard-agent smoke validation remain pending.
 
 ## What is MedCalc-Bench Verified?
 
@@ -112,12 +112,19 @@ Generate the exact formal cohort with:
 uv run --locked medcalc-bench-verified --split parity --output-dir datasets/medcalc-bench-verified-parity
 ```
 
-The first matched run scored 28/55 on the original side and 22/55 in Harbor.
-Its artifact records the plan and exact task IDs. Two more paired runs are
-required for the parity summary. The earlier 110-case selection is retained
-for reproducing the pre-publication validation only.
+| Agent | Model | Metric | Runs | Dataset Size | Original (mean ± SEM) | Harbor (mean ± SEM) |
+|---|---|---|---:|---:|---:|---:|
+| medcalc-native@8015921+bridge-0.2 | deepseek-v4.1-flash | Accuracy (%) | 3 | 55 (5%) | 44.2424 ± 4.2424 | 41.2121 ± 2.1852 |
 
-[First matched run and evidence](https://github.com/mimosapudical/adapters/actions/runs/46588199408)
+| Round | Original | Harbor |
+|---|---:|---:|
+| 1 | 28/55 | 22/55 |
+| 2 | 20/55 | 21/55 |
+| 3 | 25/55 | 25/55 |
+
+All six sides have exactly the same 55 distinct frozen row IDs, with binary rewards. The original range is 36.36–50.91%; Harbor is 38.18–45.45%; the ranges overlap. This meets the range criterion, not a formal equivalence test. The earlier 110-case selection is retained for pre-publication validation only.
+
+[Round 1](https://github.com/mimosapudical/adapters/actions/runs/46588199408), [Round 2](https://github.com/mimosapudical/adapters/actions/runs/46616140814), [Round 3 and cumulative raw evidence](https://github.com/mimosapudical/adapters/actions/runs/46616363474). The third artifact includes all stages, plan, source-file hashes and comparison.json. Actual provider billing and publication links have not yet been verified.
 
 To prepare a full-test plan, run `uv run python -m medcalc_bench_verified.parity
 prepare --full-test --output full-test-plan.json` on one line. This freezes all
@@ -135,7 +142,7 @@ same original controller, HTTP transport, pinned worker image and restricted
 scorer. A shared worker limits each Python block to 30 seconds and 64 KiB of
 console output. It starts without network access or host mounts. Review these
 execution differences from the published native harness with the team before
-running parity. A standard Codex or Claude Code evaluation remains pending.
+running parity. A keyless standard Terminus-2 smoke was attempted separately; one case produced a collected correct answer, one scored zero and one exceeded the CPU inference time limit. A longer smoke is being validated; no claim of a completed standard-agent experiment is made.
 
 For a team-approved hosted endpoint, fill the plan, pull its digest-pinned image
 with Docker, and provide the API key in the execution environment:
@@ -214,8 +221,7 @@ logic itself uses only the Python standard library.
 - A missing answer scores zero. A missing scorer/gold or container error is an
   infrastructure failure and must not be described as model failure.
 - CI fails for missing trials, exceptions, incorrect rewards, or shared verification.
-- Structural validation currently reports missing completed parity. Do not fabricate
-  an experiment entry to make that check green.
+- Publication links and the final standard-agent evidence remain pending; do not fabricate links or results to satisfy structural validation.
 
 ## Citation
 
