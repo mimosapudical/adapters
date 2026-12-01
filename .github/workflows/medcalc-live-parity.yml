@@ -1,7 +1,7 @@
 name: MedCalc approved model experiment
 on:
   push:
-    branches: [medcalc-50-resume-r39]
+    branches: [medcalc-55-random-r40]
     paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
@@ -58,6 +58,12 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@v7
+      - name: Check the adapter and generate the frozen 55-case plan
+        working-directory: src/medcalc-bench-verified
+        run: |
+          uv sync --locked
+          uv run --locked python -m unittest discover -s tests
+          uv run --locked python -m medcalc_bench_verified.parity prepare --calculator-55 --sampling-seed 1331887535 --output starter-plan.json
       - name: Ensure Docker is running
         run: |
           if ! docker info >/dev/null 2>&1; then sudo systemctl start docker; fi
@@ -69,15 +75,13 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
         working-directory: src/medcalc-bench-verified
         run: |
-          uv sync --locked
-          uv run --locked python -m medcalc_bench_verified.parity prepare --starter-50 --output starter-plan.json
-          uv run python - <<'PY'
+          uv run --locked python - <<'PY'
           import json, os
           from pathlib import Path
           from medcalc_bench_verified.parity import validate_plan
           p=json.loads(Path('starter-plan.json').read_text())
           image=json.loads(Path('validation/parity-plan.proposed-r15.json').read_text())['image']
-          p.update(model=os.environ['MODEL_ID'],base_url=os.environ['API_BASE'],image=image,approved_by=os.environ['APPROVED_BY'],approval_reference=os.environ['APPROVAL_REFERENCE'],status='50-case starter execution configuration')
+          p.update(model=os.environ['MODEL_ID'],base_url=os.environ['API_BASE'],image=image,approved_by=os.environ['APPROVED_BY'],approval_reference=os.environ['APPROVAL_REFERENCE'],status='55-case paired execution configuration')
           validate_plan(p)
           Path('approved-plan.json').write_text(json.dumps(p,indent=2))
           PY
@@ -133,6 +137,7 @@ jobs:
           name: medcalc-approved-model-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             native-smoke/jobs/
+            src/medcalc-bench-verified/starter-plan.json
             paid-evidence/
             src/medcalc-bench-verified/approved-plan.json
           retention-days: 90
