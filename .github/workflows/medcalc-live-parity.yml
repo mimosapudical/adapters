@@ -1,7 +1,7 @@
 name: MedCalc approved model experiment
 on:
   push:
-    branches: [medcalc-55-deepseek-r42]
+    branches: [medcalc-55-deepseek-r43]
     paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
@@ -18,7 +18,7 @@ on:
       base_url:
         description: Team-provided HTTPS API base ending in /v1
         required: false
-        default: https://app-us.ppapi.ai/v1
+        default: https://app.ppapi.ai/v1
       approved_by:
         description: Team member who confirmed the parity plan
         required: false
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      LAUNCH_SPONSORED_PILOT: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Start sponsored MedCalc five-case pilot (r42)' }}
+      LAUNCH_SPONSORED_PILOT: ${{ github.event_name == 'push' && github.run_attempt == 1 && github.event.head_commit.message == 'Run MedCalc pilot on the documented sponsor gateway (r43)' }}
       MODEL_ID: ${{ inputs.model_id }}
       API_BASE: ${{ inputs.base_url }}
       APPROVED_BY: ${{ inputs.approved_by }}
@@ -80,7 +80,7 @@ jobs:
         run: |
           {
             echo 'MODEL_ID=deepseek-v4.1-flash'
-            echo 'API_BASE=https://app-us.ppapi.ai/v1'
+            echo 'API_BASE=https://app.ppapi.ai/v1'
             echo 'APPROVED_BY=mimosapudical'
             echo 'APPROVAL_REFERENCE=Contributor requested the five-case pilot using the provided sponsor key'
             echo 'STAGE=pilot'
