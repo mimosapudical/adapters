@@ -83,85 +83,93 @@ jobs:
         run: |
           python -m pip install 'huggingface_hub==0.34.4'
           git lfs version
-      - name: Create or reuse only the MedCalc parity PR
+      - name: Publish verified archive to contributor-owned HF dataset
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$HF_TOKEN" || { echo 'HF_TOKEN secret is missing'; exit 1; }
-          mkdir "$RUNNER_TEMP/medcalc-publication-r59"
+          test -n "$HF_TOKEN" || { echo 'HF_TOKEN missing'; exit 1; }
           python - <<'PY'
-          import os,json
+          import os, json, hashlib, tarfile, gzip
           from pathlib import Path
-          from huggingface_hub import HfApi
+          from huggingface_hub import HfApi, hf_hub_download
+          root=Path(os.environ["RUNNER_TEMP"])
+          source=root/"medcalc-evidence-r59"
+          out=root/"medcalc-publication-r61"
+          out.mkdir()
+          bundle=root/"medcalc-hf-bundle-r61"
+          bundle.mkdir()
+          def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          manifest=source/"SHA256SUMS"
+          assert sha(manifest)=="eb98ceec34c22f44df51b877067756c86bc18f1e9a09ce4fdd008e13b681e0de"
+          entries=[(digest,name) for digest,name in (line.split("  ",1) for line in manifest.read_text().splitlines())]
+          assert len(entries)==19642 and len({name for _,name in entries})==19642
+          assert all(sha(source/name)==digest for digest,name in entries)
+          archive=bundle/"medcalc-evidence.tar.gz"
+          # Reproducible archive; preserve every original file and its relative path.
+          with archive.open("wb") as raw:
+              with gzip.GzipFile(filename="",mode="wb",fileobj=raw,mtime=0) as gz:
+                  with tarfile.open(fileobj=gz,mode="w") as tar:
+                      for p in sorted(source.rglob("*")):
+                          if not p.is_file(): continue
+                          arc="adapters/medcalc-bench-verified/"+p.relative_to(source).as_posix()
+                          info=tar.gettarinfo(str(p),arc)
+                          info.uid=info.gid=info.mtime=0
+                          info.uname=info.gname=""
+                          info.mode=0o644
+                          with p.open("rb") as stream: tar.addfile(info,stream)
+          with tarfile.open(archive,"r:gz") as tar:
+              members=tar.getmembers()
+              assert len(members)==19643 and all(m.isfile() for m in members)
+              prefix="adapters/medcalc-bench-verified/"
+              actual={m.name.removeprefix(prefix):hashlib.sha256(tar.extractfile(m).read()).hexdigest() for m in members}
+              assert actual==dict((name,digest) for digest,name in entries)|{"SHA256SUMS":sha(manifest)}
+          (bundle/"SHA256SUMS").write_bytes(manifest.read_bytes())
+          (bundle/"ARCHIVE_SHA256.txt").write_text(f"{sha(archive)}  {archive.name}\n")
+          (bundle/"README.md").write_text("""# MedCalc-Bench Verified — parity and oracle evidence
+          
+          Complete, lossless archive of the validated Harbor adapter evidence (19,643 files, including the internal SHA256SUMS). This is a contributor-hosted evidence mirror, not an official registry or a merged upstream PR.
+          
+          The shared parity-experiments repository rejected the original push because it already exceeds its one-million-file limit. This mirror preserves the upstream folder layout inside the archive. Download and extract the archive, then run \`sha256sum -c SHA256SUMS\` from the extracted adapter directory. The archive SHA-256 is in ARCHIVE_SHA256.txt.
+          
+          Three paired 55-case runs: original 28, 20, 25; Harbor 22, 21, 25 correct. Mean ± sample SEM: 44.2424 ± 4.2424% vs 41.2121 ± 2.1852%. Ranges overlap; no formal equivalence claim. Oracle 1100/1100; Nop 1100/1100 zero reward. Terminus-2/Qwen3 4B integration smoke 1/3 correct, all three answers collected, zero exceptions. Qwen2.5 1.5B: 0/3. Actual provider billing unknown.
+          
+          Original source attribution and license information are retained inside the archive. Official acceptance of this mirror is pending.
+          """)
           api=HfApi(token=os.environ["HF_TOKEN"])
           user=api.whoami()["name"]
-          repo="harborframework/parity-experiments"
-          title="Add parity experiments for medcalc-bench-verified"
-          assert user=="Nikki11111111111111", "HF token belongs to a different account; stop for review."
-          matches=[d for d in api.get_repo_discussions(repo,repo_type="dataset") if d.is_pull_request and d.status=="open" and "medcalc" in d.title.lower()]
-          if matches:
-              assert len(matches)==1 and matches[0].author==user and matches[0].title==title, "Existing MedCalc PR needs manual review; refusing duplicate."
-              pr=matches[0]
+          assert user=="Nikki11111111111111"
+          shared="harborframework/parity-experiments"
+          pr=api.get_discussion_details(shared,338,repo_type="dataset")
+          assert pr.is_pull_request and pr.status=="open" and pr.author==user and pr.title=="Add parity experiments for medcalc-bench-verified"
+          repo=user+"/medcalc-bench-verified-parity-evidence"
+          api.create_repo(repo,repo_type="dataset",private=False,exist_ok=True)
+          current=api.repo_info(repo,repo_type="dataset")
+          assert not current.private, "Existing private dataset: refusing to change visibility."
+          files=set(api.list_repo_files(repo,repo_type="dataset"))
+          expected={p.name for p in bundle.iterdir()}
+          if files-{" .gitattributes".strip()}:
+              assert files-{".gitattributes"}==expected, "Existing repository contains unexpected files; refusing overwrite."
+              rev=current.sha
           else:
-              assert not api.file_exists(repo,"adapters/medcalc-bench-verified/README.md",repo_type="dataset"), "Existing dataset path; refusing overwrite."
-              pr=api.create_pull_request(repo,title=title,description="Three paired 55-case parity runs and full oracle/Nop evidence; r56 independent CLI smoke. Actual provider billing pending. No statistical equivalence claim.",repo_type="dataset")
-          path=Path(os.environ["RUNNER_TEMP"])/"medcalc-publication-r59"/"pr.json"
-          path.write_text(json.dumps({"repo_id":repo,"number":pr.num,"url":pr.url,"user":user},indent=2))
-          print(pr.url)
-          PY
-          export GIT_ASKPASS="$RUNNER_TEMP/medcalc-hf-askpass-r59"
-          cat > "$GIT_ASKPASS" <<'SH'
-          #!/bin/sh
-          case "$1" in *Username*) printf '%s\n' 'Nikki11111111111111';; *) printf '%s\n' "$HF_TOKEN";; esac
-          SH
-          chmod 700 "$GIT_ASKPASS"
-          export GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=1
-          number="$(jq -er .number "$RUNNER_TEMP/medcalc-publication-r59/pr.json")"
-          case "$number" in ''|*[!0-9]*) exit 1;; esac
-          mkdir "$RUNNER_TEMP/medcalc-hf-worktree-r59"
-          cd "$RUNNER_TEMP/medcalc-hf-worktree-r59"
-          git init
-          git remote add origin https://huggingface.co/datasets/harborframework/parity-experiments
-          git lfs install --local
-          git sparse-checkout init --cone
-          git sparse-checkout set adapters/medcalc-bench-verified
-          git fetch --depth 1 --filter=blob:none origin "refs/pr/$number"
-          git checkout --detach FETCH_HEAD
-          target=adapters/medcalc-bench-verified
-          if git ls-tree -r --name-only HEAD -- "$target" | grep -q .; then
-            git show "HEAD:$target/SHA256SUMS" > "$RUNNER_TEMP/existing-manifest-r59"
-            cmp "$RUNNER_TEMP/existing-manifest-r59" "$RUNNER_TEMP/medcalc-evidence-r59/SHA256SUMS"
-            echo "Existing PR already contains the matching manifest; no overwrite."
-          else
-            mkdir -p "$target"
-            cp -a "$RUNNER_TEMP/medcalc-evidence-r59/." "$target/"
-            (cd "$target" && sha256sum -c --quiet SHA256SUMS)
-            test -z "$(find "$target" -type f -size +10M -print -quit)"
-            git add -- "$target"
-            test "$(git diff --cached --name-only | wc -l)" -eq 19643
-            git diff --cached --name-only | awk '$0 !~ /^adapters\/medcalc-bench-verified\// {exit 1}'
-            git -c user.name='MedCalc adapter contributor' -c user.email='153621177+mimosapudical@users.noreply.github.com' commit -m 'Add MedCalc-Bench Verified parity and oracle evidence'
-            git push origin "HEAD:refs/pr/$number"
-          fi
-          remote="$(git ls-remote origin "refs/pr/$number" | cut -f1)"
-          test "$remote" = "$(git rev-parse HEAD)"
-          echo "$remote" > "$RUNNER_TEMP/medcalc-publication-r59/remote-sha.txt"
-          python - <<'PY'
-          import os,json,hashlib
-          from pathlib import Path
-          from huggingface_hub import hf_hub_download
-          root=Path(os.environ["RUNNER_TEMP"])/"medcalc-publication-r59"
-          pr=json.loads((root/"pr.json").read_text())
-          remote=(root/"remote-sha.txt").read_text().strip()
-          p=hf_hub_download(pr["repo_id"],"adapters/medcalc-bench-verified/SHA256SUMS",repo_type="dataset",revision=remote,token=os.environ["HF_TOKEN"])
-          assert hashlib.sha256(Path(p).read_bytes()).hexdigest()=="eb98ceec34c22f44df51b877067756c86bc18f1e9a09ce4fdd008e13b681e0de"
-          print("Remote manifest verified:",pr["url"])
-          (root/"verified.json").write_text(json.dumps({"url":pr["url"],"commit":remote,"files":19643,"manifest_verified":True},indent=2))
+              commit=api.upload_folder(repo_id=repo,repo_type="dataset",folder_path=bundle,commit_message="Publish lossless audited MedCalc evidence archive",parent_commit=current.sha)
+              rev=commit.oid
+          assert rev
+          for p in bundle.iterdir():
+              remote=hf_hub_download(repo,p.name,repo_type="dataset",revision=rev,token=os.environ["HF_TOKEN"])
+              assert sha(Path(remote))==sha(p),p.name
+          url=f"https://huggingface.co/datasets/{repo}/tree/{rev}"
+          receipt={"mirror_url":url,"revision":rev,"archive_sha256":sha(archive),"internal_manifest_sha256":sha(manifest),"files":19643,"remote_verified":True,"upstream_pr":pr.url,"official_upload_accepted":False}
+          (out/"verified.json").write_text(json.dumps(receipt,indent=2))
+          print(json.dumps(receipt,indent=2))
+          comment=f"The original push of the complete MedCalc evidence was rejected by the Hub's pre-receive hook: the shared repository would contain 1,367,622 files (limit 1,000,000). All files passed integrity checks. I have published a lossless contributor-hosted archive with the original directory layout and verified hashes: {url}\n\nArchive SHA-256: {receipt['archive_sha256']}. Internal manifest SHA-256: {receipt['internal_manifest_sha256']}. All 19,643 files are preserved. Would you accept this evidence mirror for review, or prefer another supported upload destination? I have not claimed the upstream upload is complete."
+          if not any(getattr(e,"content",None)==comment for e in pr.events):
+              api.comment_discussion(shared,338,comment,repo_type="dataset")
+          print("Maintainer review requested on existing discussion.")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: medcalc-hf-publication-r59-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/medcalc-publication-r59/
+          name: medcalc-hf-publication-r61-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/medcalc-publication-r61/
           if-no-files-found: warn
