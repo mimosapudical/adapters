@@ -1,5 +1,8 @@
 name: MedCalc approved model experiment
 on:
+  push:
+    branches: [medcalc-50-resume-r39]
+    paths: ['.github/workflows/medcalc-live-parity.yml']
   workflow_dispatch:
     inputs:
       smoke_only:
@@ -19,13 +22,21 @@ on:
       approval_reference:
         description: Link to that confirmation
         required: false
-      pilot_only:
-        description: Run five pilot cases only. Uncheck to add one paired round of 50.
-        type: boolean
-        required: true
-        default: true
+      stage:
+        description: Paid stage to run after checking the available budget
+        type: choice
+        options: [pilot, run-1, run-2, run-3]
+        default: pilot
+      resume_run_id:
+        description: Successful previous stage run ID (required for run-1 through run-3)
+        type: string
+      resume_run_attempt:
+        description: Previous run attempt number
+        type: string
+        default: '1'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: medcalc-approved-model-experiment
   cancel-in-progress: false
@@ -38,7 +49,9 @@ jobs:
       API_BASE: ${{ inputs.base_url }}
       APPROVED_BY: ${{ inputs.approved_by }}
       APPROVAL_REFERENCE: ${{ inputs.approval_reference }}
-      PILOT_ONLY: ${{ inputs.pilot_only }}
+      STAGE: ${{ inputs.stage }}
+      RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+      RESUME_RUN_ATTEMPT: ${{ inputs.resume_run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -68,6 +81,36 @@ jobs:
           validate_plan(p)
           Path('approved-plan.json').write_text(json.dumps(p,indent=2))
           PY
+      - name: Validate the preceding run
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ && "$RESUME_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RESUME_RUN_ID/attempts/$RESUME_RUN_ATTEMPT" |
+            jq -e --arg sha "$GITHUB_SHA" --arg workflow ".github/workflows/medcalc-live-parity.yml" \
+              '.head_sha == $sha and .path == $workflow and .conclusion == "success"'
+      - name: Download preceding evidence
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.resume_run_id }}
+          name: medcalc-approved-model-${{ inputs.resume_run_id }}-${{ inputs.resume_run_attempt }}
+          path: restored-evidence
+      - name: Restore the completed stages
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only && inputs.stage != 'pilot' }}
+        run: |
+          source_dir="$GITHUB_WORKSPACE/restored-evidence/paid-evidence"
+          test -f "$source_dir/experiment.json"
+          test -f "$source_dir/pilot/harbor-summary.json"
+          case "$STAGE" in
+            run-2|run-3) test -f "$source_dir/run-1/harbor-summary.json" ;;
+          esac
+          if [[ "$STAGE" == run-3 ]]; then test -f "$source_dir/run-2/harbor-summary.json"; fi
+          test ! -e "$source_dir/$STAGE"
+          mv -- "$source_dir" "$GITHUB_WORKSPACE/paid-evidence"
       - name: Execute both sides in the required order
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.smoke_only }}
         env:
@@ -77,7 +120,11 @@ jobs:
           uv run python - <<'PY'
           import os, subprocess, sys
           args=[sys.executable,'-m','medcalc_bench_verified.run_paired','--plan','approved-plan.json','--output',os.environ['GITHUB_WORKSPACE']+'/paid-evidence']
-          args.extend(['--pilot-only'] if os.environ['PILOT_ONLY']=='true' else ['--through-run','1'])
+          stage = os.environ['STAGE']
+          if stage == 'pilot':
+              args.append('--pilot-only')
+          else:
+              args.extend(['--resume', '--through-run', stage.removeprefix('run-')])
           subprocess.run(args,check=True)
           PY
       - uses: actions/upload-artifact@v4
