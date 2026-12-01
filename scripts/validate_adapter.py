@@ -827,6 +827,7 @@ _TEXT_EXTENSIONS = {
     ".txt",
 }
 _TEXT_NAMES = {"Dockerfile"}
+_CANARY_IGNORED_DIRS = {".venv"}
 
 
 def check_no_canary(d: Path, r: AdapterReport) -> None:
@@ -834,6 +835,8 @@ def check_no_canary(d: Path, r: AdapterReport) -> None:
     found = False
     for path in sorted(d.rglob("*")):
         if not path.is_file():
+            continue
+        if _CANARY_IGNORED_DIRS.intersection(path.relative_to(d).parts):
             continue
         if path.suffix not in _TEXT_EXTENSIONS and path.name not in _TEXT_NAMES:
             continue
@@ -1144,3 +1147,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+ 
