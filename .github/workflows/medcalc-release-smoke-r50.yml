@@ -1,5 +1,6 @@
 name: MedCalc release smoke
 on:
+  workflow_dispatch:
   push:
     branches: [medcalc-release-smoke-r51]
     paths: ['.github/workflows/medcalc-release-smoke-r50.yml']
